@@ -850,6 +850,21 @@ def test_waiting_reconstruction_can_be_cancelled_or_deleted_before_completion(
     else:
         target = f"/buildings/{building_id}" if action == "delete_building" else url
         assert client.delete(target).status_code == 204
+        assert client.delete(url).status_code == 204
+
+        async def check_retained_rows() -> None:
+            async with AsyncSession(client.app.state.upload_database) as session:
+                building = await session.get(Building, building_id)
+                deleted = await session.get(Reconstruction, UUID(row["id"]))
+                assert building is not None
+                assert deleted is not None
+                assert deleted.deleted_at is not None
+                if action == "delete_building":
+                    assert building.deleted_at == deleted.deleted_at
+                else:
+                    assert building.deleted_at is None
+
+        asyncio.run(check_retained_rows())
     assert _finish_upload(client, upload_id).status_code == 200
     if action == "cancel":
         assert client.get(url).json()["status"] == "cancelled"
@@ -1274,6 +1289,7 @@ def test_reconstructions_keep_serving_source_after_upload_metadata_is_deleted(
 
     assert client.delete(f"/uploads/{upload_id}").status_code == 204
     assert client.get(f"/uploads/{upload_id}").status_code == 404
+    assert _finish_upload(client, upload_id).status_code == 404
     for row in rows:
         response = client.get(_asset_url(UUID(row["id"]), "video"))
         assert response.status_code == 200
@@ -2670,21 +2686,36 @@ def test_nested_reconstruction_delete_route(
     created = response.json()
     reconstruction_id = UUID(created["id"])
     directory = Path(created["workspace_directory"])
+    url = f"/buildings/{building_id}/reconstructions/{reconstruction_id}"
+    other_building_id = client.post("/buildings", json={}).json()["id"]
 
-    deleted = client.delete(
-        f"/buildings/{building_id}/reconstructions/{reconstruction_id}"
-    )
-
-    assert deleted.status_code == 204
-    assert cancel_calls == [WORKFLOW_ID]
-    assert not directory.exists()
     assert (
-        client.get(
-            f"/buildings/{building_id}/reconstructions/{reconstruction_id}"
+        client.delete(
+            f"/buildings/{other_building_id}/reconstructions/{reconstruction_id}"
         ).status_code
         == 404
     )
-    assert client.get(f"/buildings/{building_id}/reconstructions").json()["items"] == []
+    assert client.get(url).status_code == 200
+
+    assert client.delete(url).status_code == 204
+    assert client.delete(url).status_code == 204
+    assert cancel_calls == [WORKFLOW_ID]
+    assert not directory.exists()
+    assert client.get(url).status_code == 404
+    assert client.get(f"/buildings/{building_id}/reconstructions").json() == {
+        "items": [],
+        "total": 0,
+    }
+    assert client.get("/buildings?reconstruction_status=processing").json() == {
+        "items": [],
+        "total": 0,
+    }
+    listed_building = next(
+        row
+        for row in client.get("/buildings").json()["items"]
+        if row["id"] == str(building_id)
+    )
+    assert listed_building["latest_reconstruction"] is None
     assert (
         client.delete(f"/buildings/{building_id}/reconstructions/{uuid4()}").status_code
         == 404

@@ -91,3 +91,17 @@ class UserUploads(SQLModel, table=True):  # type: ignore[call-arg]
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
+    deleted_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+
+    def apply_update(self, payload: UserUploadUpdate) -> bool:
+        """Apply the supplied fields and report whether a value changed."""
+        changes = payload.model_dump(exclude_unset=True)
+        changed = False
+        for name, value in changes.items():
+            if getattr(self, name) != value:
+                setattr(self, name, value)
+                changed = True
+        return changed

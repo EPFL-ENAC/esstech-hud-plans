@@ -398,11 +398,25 @@ def test_upload_routes_cover_crud(api_client: TestClient) -> None:
     }
     assert api_client.patch(f"/uploads/{upload_id}", json={}).json() == updated.json()
     assert api_client.get(f"/uploads/{upload_id}").json() == updated.json()
-    deleted = api_client.delete(f"/uploads/{upload_id}")
+    url = f"/uploads/{upload_id}"
+    deleted = api_client.delete(url)
     assert deleted.status_code == 204
     assert deleted.content == b""
-    assert api_client.get(f"/uploads/{upload_id}").status_code == 404
-    assert api_client.get("/uploads").json()["items"] == []
+    assert api_client.get(url).status_code == 404
+    assert api_client.patch(url, json={"name": "Stale edit"}).status_code == 404
+    assert api_client.get("/uploads").json() == {"items": [], "total": 0}
+
+    async def read_deleted_at() -> datetime | None:
+        async with AsyncSession(api_client.app.state.upload_database) as session:
+            upload = await session.get(UserUploads, UUID(upload_id))
+            assert upload is not None
+            assert upload.name == "My video"
+            return upload.deleted_at
+
+    deleted_at = asyncio.run(read_deleted_at())
+    assert deleted_at is not None
+    assert api_client.delete(url).status_code == 204
+    assert asyncio.run(read_deleted_at()) == deleted_at
 
 
 def test_upload_creation_accepts_user_metadata(api_client: TestClient) -> None:
@@ -502,7 +516,7 @@ def test_upload_routes_map_database_failures(
     upload_id = _create_upload(api_client, uploaded=True)["id"]
     monkeypatch.setattr(
         UserUploadsService,
-        operation,
+        "soft_delete" if operation == "delete" else operation,
         AsyncMock(side_effect=failure),
     )
     method, path = {

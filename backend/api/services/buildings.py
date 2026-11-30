@@ -4,6 +4,8 @@ import builtins
 from typing import Literal
 from uuid import UUID
 
+from sqlalchemy import or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -32,6 +34,14 @@ ACTIVE_RECONSTRUCTION_STATUSES = (
 )
 
 
+class BuildingNotFoundError(Exception):
+    pass
+
+
+class BuildingDeletedError(Exception):
+    pass
+
+
 class BuildingService:
     """Create, query, update, and delete user-owned building rows."""
 
@@ -43,6 +53,7 @@ class BuildingService:
             select(Building).where(
                 Building.id == building_id,
                 Building.user_id == user_id,
+                col(Building.deleted_at).is_(None),
             )
         )
         return result.first()
@@ -74,7 +85,10 @@ class BuildingService:
 
         latest_reconstruction_id = (
             select(Reconstruction.id)
-            .where(Reconstruction.building_id == Building.id)
+            .where(
+                Reconstruction.building_id == Building.id,
+                col(Reconstruction.deleted_at).is_(None),
+            )
             .order_by(
                 col(Reconstruction.created_at).desc(), col(Reconstruction.id).desc()
             )
@@ -87,7 +101,7 @@ class BuildingService:
             .outerjoin(
                 Reconstruction, col(Reconstruction.id) == latest_reconstruction_id
             )
-            .where(Building.user_id == user_id)
+            .where(Building.user_id == user_id, col(Building.deleted_at).is_(None))
         )
         if reconstruction_status is not None:
             # Check every attempt, independently of the latest-attempt summary.
@@ -95,6 +109,7 @@ class BuildingService:
                 select(Reconstruction.id)
                 .where(
                     Reconstruction.building_id == Building.id,
+                    col(Reconstruction.deleted_at).is_(None),
                     col(Reconstruction.status).in_(ACTIVE_RECONSTRUCTION_STATUSES),
                 )
                 .correlate(Building)
@@ -135,6 +150,7 @@ class BuildingService:
             select(Building.id, Building.name, Building.latitude, Building.longitude)
             .where(
                 Building.user_id == user_id,
+                col(Building.deleted_at).is_(None),
                 col(Building.latitude).is_not(None),
                 col(Building.longitude).is_not(None),
             )
@@ -167,55 +183,164 @@ class BuildingService:
         await self._session.flush()
         return building
 
+    async def upsert(
+        self,
+        building_id: UUID,
+        *,
+        user_id: UUID,
+        payload: BuildingCreate,
+    ) -> Building:
+        values = payload.model_dump()
+        now = utc_now()
+        statement = insert(Building).values(
+            id=building_id,
+            user_id=user_id,
+            created_at=now,
+            updated_at=now,
+            **values,
+        )
+        editable = {name: statement.excluded[name] for name in values}
+        changed = or_(
+            *(
+                value.is_distinct_from(getattr(Building, name))
+                for name, value in editable.items()
+            )
+        )
+        upsert = statement.on_conflict_do_update(
+            index_elements=[col(Building.id)],
+            set_={**editable, "updated_at": statement.excluded.updated_at},
+            where=(
+                (col(Building.user_id) == user_id)
+                & col(Building.deleted_at).is_(None)
+                & changed
+            ),
+        ).returning(Building)
+
+        try:
+            result = await self._session.exec(
+                upsert,
+                execution_options={"populate_existing": True},
+            )
+            building: Building | None = result.scalars().one_or_none()
+            if building is None:
+                building = await self._lock_owned(
+                    building_id,
+                    user_id=user_id,
+                    include_deleted=True,
+                )
+                if building is None:
+                    raise BuildingNotFoundError("Building not found")
+                if building.deleted_at is not None:
+                    raise BuildingDeletedError("Building has been deleted")
+
+            await self._session.commit()
+            return building
+        except BaseException:
+            await self._session.rollback()
+            raise
+
     async def update(
         self,
         building: Building,
         payload: BuildingUpdate,
     ) -> Building:
-        changes = payload.model_dump(exclude_unset=True)
-        changed = any(
-            getattr(building, field_name) != value
-            for field_name, value in changes.items()
-        )
-        if not changed:
-            return building
+        try:
+            current = await self._lock_owned(building.id, user_id=building.user_id)
+            if current is None:
+                raise BuildingNotFoundError("Building not found")
 
-        for field_name, value in changes.items():
-            setattr(building, field_name, value)
+            if current.apply_update(payload):
+                current.updated_at = utc_now()
+                await self._session.flush()
+                await self._session.refresh(current)
 
-        building.updated_at = utc_now()
-        self._session.add(building)
-        await self._commit_and_refresh(building)
-        return building
+            await self._session.commit()
+            return current
+        except BaseException:
+            await self._session.rollback()
+            raise
+
+    async def soft_delete(self, building_id: UUID, *, user_id: UUID) -> None:
+        try:
+            building = await self._lock_owned(
+                building_id,
+                user_id=user_id,
+                include_deleted=True,
+            )
+            if building is None:
+                raise BuildingNotFoundError("Building not found")
+
+            if building.deleted_at is None:
+                deleted_at = utc_now()
+                reconstructions = ReconstructionService(self._session)
+                for reconstruction in await self._lock_reconstructions(building.id):
+                    await reconstructions._soft_delete_locked(
+                        reconstruction,
+                        deleted_at=deleted_at,
+                    )
+                building.deleted_at = deleted_at
+                building.updated_at = deleted_at
+
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
 
     async def delete(self, building: Building) -> None:
         # Reconstruct rows cascade-delete with the building, but their workflow
         # runs and artifact files must be cleaned up first to avoid leaks.
         try:
-            current = await self._session.scalar(
-                select(Building)
-                .where(Building.id == building.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
+            current = await self._lock_owned(
+                building.id,
+                user_id=building.user_id,
+                include_deleted=True,
             )
             if current is None:
                 await self._session.commit()
                 return
-            result = await self._session.exec(
-                select(Reconstruction)
-                .where(Reconstruction.building_id == current.id)
-                .order_by(col(Reconstruction.id))
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
             reconstruction_service = ReconstructionService(self._session)
-            for reconstruction in result.all():
+            for reconstruction in await self._lock_reconstructions(
+                current.id, include_deleted=True
+            ):
                 await reconstruction_service._delete_locked(reconstruction)
             await self._session.delete(current)
             await self._session.commit()
         except BaseException:
             await self._session.rollback()
             raise
+
+    async def _lock_owned(
+        self,
+        building_id: UUID,
+        *,
+        user_id: UUID,
+        include_deleted: bool = False,
+    ) -> Building | None:
+        query = select(Building).where(
+            Building.id == building_id,
+            Building.user_id == user_id,
+        )
+        if not include_deleted:
+            query = query.where(col(Building.deleted_at).is_(None))
+        return await self._session.scalar(
+            query.with_for_update().execution_options(populate_existing=True)
+        )
+
+    async def _lock_reconstructions(
+        self,
+        building_id: UUID,
+        *,
+        include_deleted: bool = False,
+    ) -> builtins.list[Reconstruction]:
+        query = select(Reconstruction).where(Reconstruction.building_id == building_id)
+        if not include_deleted:
+            query = query.where(col(Reconstruction.deleted_at).is_(None))
+        result = await self._session.exec(
+            query.order_by(col(Reconstruction.id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return list(result.all())
 
     async def _commit_and_refresh(self, building: Building) -> None:
         try:
