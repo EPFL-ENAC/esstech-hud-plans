@@ -883,6 +883,40 @@ def test_creation_rejects_conflicting_registration(
     assert upload.size_bytes == 11
 
 
+def test_hooks_reject_soft_deleted_upload(
+    monkeypatch: pytest.MonkeyPatch,
+    tus_hook_api: TestClient,
+) -> None:
+    monkeypatch.setattr(tus_views, "authenticate_user", _accept_any_token([]))
+    assert tus_hook_api.post("/tus/hooks", json=_hook_payload()).status_code == 200
+    _make_tus_upload(Path(config.TUSD_UPLOAD_DIR), UPLOAD_ID.hex)
+    assert (
+        tus_hook_api.post(
+            "/tus/hooks", json=_hook_payload(hook_type="pre-finish")
+        ).status_code
+        == 200
+    )
+
+    async def delete_upload() -> None:
+        async with AsyncSession(tus_hook_api.app.state.upload_database) as session:
+            await UserUploadsService(session).soft_delete(UPLOAD_ID, user_id=USER_ID)
+
+    asyncio.run(delete_upload())
+    deleted = _read_hook_upload(tus_hook_api)
+    assert deleted is not None
+    assert deleted.deleted_at is not None
+
+    replay = tus_hook_api.post("/tus/hooks", json=_hook_payload())
+    assert replay.status_code == 200
+    assert replay.json()["HTTPResponse"]["StatusCode"] == 409
+    for hook_type in ("post-receive", "pre-finish"):
+        response = tus_hook_api.post(
+            "/tus/hooks", json=_hook_payload(hook_type=hook_type)
+        )
+        assert response.status_code == 404
+    assert _read_hook_upload(tus_hook_api) == deleted
+
+
 @pytest.mark.parametrize("operation", ["create", "update_progress", "complete"])
 def test_hook_database_failures_are_retryable(
     monkeypatch: pytest.MonkeyPatch,

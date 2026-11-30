@@ -116,10 +116,16 @@ async def _reconstruction_running_hook(
     if reconstruction_id is None:
         return
     async with _reconstruction_service() as reconstructions:
-        await reconstructions.mark_running(
-            reconstruction_id,
-            prefect_workflow_id=flow_run.id,
-        )
+        try:
+            await reconstructions.mark_running(
+                reconstruction_id,
+                prefect_workflow_id=flow_run.id,
+            )
+        except ReconstructionNotFoundError:
+            logger.info(
+                "Reconstruction %s was deleted; skip running update",
+                reconstruction_id,
+            )
 
 
 async def _reconstruction_completed_hook(
@@ -210,8 +216,6 @@ async def _reconstruction_crashed_hook(
                 error_message=_state_message(state),
             )
         except ReconstructionNotFoundError:
-            # A delete request removes the row before the runner runs this
-            # hook. There is no row to mark, so exit without an error.
             logger.info(
                 "Reconstruction %s was deleted; skip crashed update",
                 reconstruction_id,

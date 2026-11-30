@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -70,6 +71,7 @@ class ReconstructionService:
             select(Reconstruction).where(
                 Reconstruction.id == reconstruction_id,
                 Reconstruction.building_id == building_id,
+                col(Reconstruction.deleted_at).is_(None),
             )
         )
         return result.first()
@@ -95,7 +97,10 @@ class ReconstructionService:
             else (col(Reconstruction.created_at).desc(), col(Reconstruction.id).desc())
         )
 
-        query = select(Reconstruction).where(Reconstruction.building_id == building_id)
+        query = select(Reconstruction).where(
+            Reconstruction.building_id == building_id,
+            col(Reconstruction.deleted_at).is_(None),
+        )
         total = (
             await self._session.exec(select(func.count()).select_from(query.subquery()))
         ).one()
@@ -116,7 +121,11 @@ class ReconstructionService:
 
         building = await self._session.scalar(
             select(Building)
-            .where(Building.id == building_id, Building.user_id == user_id)
+            .where(
+                Building.id == building_id,
+                Building.user_id == user_id,
+                col(Building.deleted_at).is_(None),
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -125,7 +134,11 @@ class ReconstructionService:
 
         upload = await self._session.scalar(
             select(UserUploads)
-            .where(UserUploads.id == upload_id, UserUploads.user_id == user_id)
+            .where(
+                UserUploads.id == upload_id,
+                UserUploads.user_id == user_id,
+                col(UserUploads.deleted_at).is_(None),
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -154,6 +167,7 @@ class ReconstructionService:
             .where(
                 Reconstruction.upload_id == upload_id,
                 Reconstruction.status == ReconstructionStatus.WAITING_FOR_UPLOAD,
+                col(Reconstruction.deleted_at).is_(None),
             )
             .order_by(col(Reconstruction.created_at), col(Reconstruction.id))
         )
@@ -191,7 +205,10 @@ class ReconstructionService:
 
             upload = await self._session.scalar(
                 select(UserUploads)
-                .where(UserUploads.id == reconstruction.upload_id)
+                .where(
+                    UserUploads.id == reconstruction.upload_id,
+                    col(UserUploads.deleted_at).is_(None),
+                )
                 .execution_options(populate_existing=True)
             )
             if upload is None or upload.status == UploadStatus.FAILED:
@@ -335,11 +352,54 @@ class ReconstructionService:
                     reconstruction.id,
                 )
 
+    async def soft_delete(
+        self,
+        reconstruction_id: UUID,
+        *,
+        building_id: UUID,
+        user_id: UUID,
+    ) -> None:
+        try:
+            reconstruction = await self._session.scalar(
+                select(Reconstruction)
+                .join(Building, col(Building.id) == col(Reconstruction.building_id))
+                .where(
+                    Reconstruction.id == reconstruction_id,
+                    Reconstruction.building_id == building_id,
+                    Building.user_id == user_id,
+                )
+                .with_for_update(of=Reconstruction)
+                .execution_options(populate_existing=True)
+            )
+            if reconstruction is None:
+                raise ReconstructionNotFoundError
+
+            await self._soft_delete_locked(reconstruction, deleted_at=utc_now())
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+
+    async def _soft_delete_locked(
+        self,
+        reconstruction: Reconstruction,
+        *,
+        deleted_at: datetime,
+    ) -> None:
+        if reconstruction.deleted_at is not None:
+            return
+
+        await self._clean_up_locked(reconstruction)
+        reconstruction.deleted_at = deleted_at
+        reconstruction.updated_at = deleted_at
+
     async def delete(self, reconstruction_id: UUID) -> None:
         """Cancel external work and delete under the same registration lock."""
 
         try:
-            reconstruction = await self._get_for_update(reconstruction_id)
+            reconstruction = await self._get_for_update(
+                reconstruction_id, include_deleted=True
+            )
             await self._delete_locked(reconstruction)
             await self._session.commit()
         except BaseException:
@@ -349,14 +409,18 @@ class ReconstructionService:
     async def _delete_locked(self, reconstruction: Reconstruction) -> None:
         """Delete an already locked row; the caller owns the commit."""
 
+        await self._clean_up_locked(reconstruction)
+        await self._session.delete(reconstruction)
+
+    async def _clean_up_locked(self, reconstruction: Reconstruction) -> None:
         from api.lib.workflows.splat_generation import SplatGenerationArtifact
 
-        await self._cancel_external_work(reconstruction)
+        if reconstruction.deleted_at is None:
+            await self._cancel_external_work(reconstruction)
         SplatGenerationArtifact.load(
             reconstruction.id,
             workflow_common.WORKFLOW_DATA_DIRECTORY,
         ).remove()
-        await self._session.delete(reconstruction)
 
     async def mark_running(
         self,
@@ -479,14 +543,18 @@ class ReconstructionService:
             await self._session.rollback()
             raise
 
-    async def _get_for_update(self, reconstruction_id: UUID) -> Reconstruction:
-        result = await self._session.exec(
-            select(Reconstruction)
-            .where(Reconstruction.id == reconstruction_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    async def _get_for_update(
+        self,
+        reconstruction_id: UUID,
+        *,
+        include_deleted: bool = False,
+    ) -> Reconstruction:
+        query = select(Reconstruction).where(Reconstruction.id == reconstruction_id)
+        if not include_deleted:
+            query = query.where(col(Reconstruction.deleted_at).is_(None))
+        reconstruction = await self._session.scalar(
+            query.with_for_update().execution_options(populate_existing=True)
         )
-        reconstruction = result.first()
         if reconstruction is None:
             raise ReconstructionNotFoundError
         return reconstruction

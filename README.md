@@ -136,9 +136,16 @@ callbacks are session-only and are not restored. Clearing local data removes all
 saved tasks and files. V1 assumes one app window; tasks do not run while it is
 closed. Retained-ID scheduling failures complete submission with a warning.
 
-Deleting a reconstruction removes its generated artifacts and preserves the
-source video. Deleting an upload removes its metadata while retaining the
-permanent file, so existing reconstructions can still read and serve their source.
+Use `PUT /buildings/{building_id}` to write building metadata with a
+client-generated UUID and `PATCH /buildings/{building_id}` for partial edits.
+For a future sync connector, a building write returning `404` for a missing or
+foreign row or `409` for a deleted UUID is terminal. A `503` can be retried.
+
+Deleting a building hides it and its reconstructions from the API. Deleting a
+reconstruction removes its generated artifacts and preserves the source video.
+Deleting an upload hides its metadata and retains the permanent file, so
+existing reconstructions can still read and serve their source. These DELETE
+endpoints retain the database rows with a deletion timestamp.
 Existing reconstruction paths and files are not migrated to this layout.
 
 Keep `USE_SCITAS=false` for local execution. Set `USE_SCITAS=true` to run COLMAP

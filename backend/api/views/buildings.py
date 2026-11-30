@@ -18,12 +18,15 @@ from api.models.building import (
     BuildingLocationRead,
     BuildingRead,
     BuildingUpdate,
+    InvalidBuildingCoordinatesError,
 )
 from api.models.pagination import Page
 from api.models.reconstruction import ReconstructionRead
 from api.models.user import User
 from api.services.auth import require_user
 from api.services.buildings import (
+    BuildingDeletedError,
+    BuildingNotFoundError,
     BuildingService,
     ReconstructionStatusFilter,
     SortOrder,
@@ -33,6 +36,7 @@ from api.services.reconstructions import (
     ReconstructionConflictError,
     ReconstructionCreationError,
     ReconstructionInputNotFoundError,
+    ReconstructionNotFoundError,
     ReconstructionService,
 )
 from api.services.uploads import UserUploadsService
@@ -168,6 +172,8 @@ async def create_building_from_reconstruction_upload(
     building_read = BuildingRead.model_validate(created_building)
     try:
         reconstruction = await reconstructions.schedule_if_ready(reconstruction.id)
+    except ReconstructionNotFoundError as exc:
+        raise HTTPException(404, "Reconstruction not found") from exc
     except ReconstructionCreationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -244,6 +250,34 @@ async def get_building(
     return building
 
 
+@router.put(
+    "/{building_id}",
+    response_model=BuildingRead,
+    responses={
+        404: {"description": "Building not found"},
+        409: {"description": "Building has been deleted"},
+    },
+)
+async def upsert_building(
+    building_id: UUID,
+    payload: BuildingCreate,
+    current_user: Annotated[User, Depends(require_user)],
+    buildings: Annotated[BuildingService, Depends(get_building_service)],
+) -> Building:
+    try:
+        return await buildings.upsert(
+            building_id,
+            user_id=current_user.id,
+            payload=payload,
+        )
+    except BuildingNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except BuildingDeletedError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, SQLAlchemyError) as exc:
+        raise _database_unavailable(exc) from exc
+
+
 @router.patch("/{building_id}", response_model=BuildingRead)
 async def update_building(
     payload: BuildingUpdate,
@@ -252,16 +286,23 @@ async def update_building(
 ) -> Building:
     try:
         return await buildings.update(building, payload)
+    except BuildingNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except InvalidBuildingCoordinatesError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except (OSError, SQLAlchemyError) as exc:
         raise _database_unavailable(exc) from exc
 
 
 @router.delete("/{building_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_building(
-    building: Annotated[Building, Depends(get_current_building)],
+    building_id: UUID,
+    current_user: Annotated[User, Depends(require_user)],
     buildings: Annotated[BuildingService, Depends(get_building_service)],
 ) -> None:
     try:
-        await buildings.delete(building)
+        await buildings.soft_delete(building_id, user_id=current_user.id)
+    except BuildingNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except (OSError, SQLAlchemyError) as exc:
         raise _database_unavailable(exc) from exc

@@ -156,6 +156,10 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
         default_factory=utc_now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
+    deleted_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
     building: Building | None = Relationship(
         sa_relationship=relationship("Building", back_populates="reconstructions")
     )

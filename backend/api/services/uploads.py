@@ -96,6 +96,8 @@ class UserUploadsService:
                 raise UploadConflictError(
                     "Upload ID is already registered with different metadata"
                 )
+        if existing.deleted_at is not None:
+            raise UploadConflictError("Upload ID has been deleted")
         return existing
 
     async def get(
@@ -108,6 +110,7 @@ class UserUploadsService:
             select(UserUploads).where(
                 UserUploads.id == upload_id,
                 UserUploads.user_id == user_id,
+                col(UserUploads.deleted_at).is_(None),
             )
         )
         return result.first()
@@ -133,7 +136,10 @@ class UserUploadsService:
             if sort_order == "asc"
             else (col(UserUploads.created_at).desc(), col(UserUploads.id).desc())
         )
-        query = select(UserUploads).where(UserUploads.user_id == user_id)
+        query = select(UserUploads).where(
+            UserUploads.user_id == user_id,
+            col(UserUploads.deleted_at).is_(None),
+        )
         if status is not None:
             query = query.where(UserUploads.status == status)
         total = (
@@ -149,19 +155,18 @@ class UserUploadsService:
         upload: UserUploads,
         payload: UserUploadUpdate,
     ) -> UserUploads:
-        changes = payload.model_dump(exclude_unset=True)
-        if not any(
-            getattr(upload, field_name) != value
-            for field_name, value in changes.items()
-        ):
-            return upload
+        try:
+            current = await self._get_for_update(upload.id, user_id=upload.user_id)
 
-        for field_name, value in changes.items():
-            setattr(upload, field_name, value)
+            if current.apply_update(payload):
+                await self._session.flush()
+                await self._session.refresh(current)
 
-        self._session.add(upload)
-        await self._commit_and_refresh(upload)
-        return upload
+            await self._session.commit()
+            return current
+        except BaseException:
+            await self._session.rollback()
+            raise
 
     async def update_progress(
         self,
@@ -238,7 +243,10 @@ class UserUploadsService:
         expired: list[UUID] = []
         try:
             result = await self._session.exec(
-                select(UserUploads.id).where(UserUploads.status == UploadStatus.PENDING)
+                select(UserUploads.id).where(
+                    UserUploads.status == UploadStatus.PENDING,
+                    col(UserUploads.deleted_at).is_(None),
+                )
             )
             upload_ids = result.all()
             for upload_id in upload_ids:
@@ -269,6 +277,7 @@ class UserUploadsService:
                         Reconstruction.upload_id == upload_id,
                         Reconstruction.status
                         == ReconstructionStatus.WAITING_FOR_UPLOAD,
+                        col(Reconstruction.deleted_at).is_(None),
                     )
                     .values(
                         status=ReconstructionStatus.FAILED,
@@ -300,34 +309,62 @@ class UserUploadsService:
         if upload.status != UploadStatus.UPLOADED:
             raise UploadConflictError("Upload has not finished uploading")
 
+    async def soft_delete(self, upload_id: UUID, *, user_id: UUID) -> None:
+        try:
+            upload = await self._get_for_update(
+                upload_id,
+                user_id=user_id,
+                include_deleted=True,
+            )
+            if upload.deleted_at is None:
+                await self._require_deletable(upload)
+                upload.deleted_at = utc_now()
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+
     async def delete(self, upload_id: UUID) -> None:
         try:
-            upload = await self._get_for_update(upload_id)
-            self.require_uploaded(upload)
-            waiting_id = await self._session.scalar(
-                select(Reconstruction.id)
-                .where(
-                    Reconstruction.upload_id == upload.id,
-                    Reconstruction.status == ReconstructionStatus.WAITING_FOR_UPLOAD,
-                )
-                .limit(1)
-            )
-            if waiting_id is not None:
-                raise UploadConflictError("Reconstructions are waiting for this upload")
+            upload = await self._get_for_update(upload_id, include_deleted=True)
+            if upload.deleted_at is None:
+                await self._require_deletable(upload)
             await self._session.delete(upload)
             await self._session.commit()
         except BaseException:
             await self._session.rollback()
             raise
 
-    async def _get_for_update(self, upload_id: UUID) -> UserUploads:
-        result = await self._session.exec(
-            select(UserUploads)
-            .where(UserUploads.id == upload_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    async def _require_deletable(self, upload: UserUploads) -> None:
+        self.require_uploaded(upload)
+        waiting_id = await self._session.scalar(
+            select(Reconstruction.id)
+            .where(
+                Reconstruction.upload_id == upload.id,
+                Reconstruction.status == ReconstructionStatus.WAITING_FOR_UPLOAD,
+                col(Reconstruction.deleted_at).is_(None),
+            )
+            .limit(1)
         )
-        upload = result.first()
+        if waiting_id is not None:
+            raise UploadConflictError("Reconstructions are waiting for this upload")
+
+    async def _get_for_update(
+        self,
+        upload_id: UUID,
+        *,
+        user_id: UUID | None = None,
+        include_deleted: bool = False,
+    ) -> UserUploads:
+        query = select(UserUploads).where(UserUploads.id == upload_id)
+        if user_id is not None:
+            query = query.where(UserUploads.user_id == user_id)
+        if not include_deleted:
+            query = query.where(col(UserUploads.deleted_at).is_(None))
+
+        upload = await self._session.scalar(
+            query.with_for_update().execution_options(populate_existing=True)
+        )
         if upload is None:
             raise UploadNotFoundError("Upload not found")
         return upload

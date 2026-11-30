@@ -252,6 +252,11 @@ def test_delete_all_data_removes_buildings_and_user_row_only() -> None:
                     longitude=6.5668,
                 ),
             )
+            deleted = await buildings.create(
+                user_id=user.id,
+                payload=BuildingCreate(name="Deleted building"),
+            )
+            await buildings.soft_delete(deleted.id, user_id=user.id)
             await buildings.create(
                 user_id=other.id,
                 payload=BuildingCreate(

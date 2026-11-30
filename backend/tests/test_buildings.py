@@ -172,21 +172,6 @@ def test_building_update_rejects_null_name() -> None:
         BuildingUpdate.model_validate({"name": None})
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"latitude": 46.52},
-        {"longitude": 6.57},
-        {"latitude": None, "longitude": 6.57},
-    ],
-)
-def test_building_update_requires_a_complete_coordinate_pair(
-    payload: dict[str, object],
-) -> None:
-    with pytest.raises(ValidationError):
-        BuildingUpdate.model_validate(payload)
-
-
 def test_building_service_crud_and_ownership() -> None:
     async def run() -> None:
         async with building_service() as (buildings, session):
@@ -675,6 +660,7 @@ def api_client() -> Iterator[TestClient]:
             yield session
 
     app = FastAPI()
+    app.state.building_database = engine
     app.include_router(building_views.router, prefix="/buildings")
     app.dependency_overrides[get_session] = session_override
     app.dependency_overrides[require_user] = lambda: User(
@@ -718,6 +704,20 @@ def test_building_routes_cover_crud(api_client: TestClient) -> None:
     assert get_response.status_code == 200
     assert get_response.json() == created
 
+    coordinate_update = api_client.patch(
+        f"/buildings/{building_id}",
+        json={"latitude": 46.6},
+    )
+    assert coordinate_update.status_code == 200
+    assert coordinate_update.json()["latitude"] == 46.6
+    assert coordinate_update.json()["longitude"] == 6.563
+    assert (
+        api_client.patch(
+            f"/buildings/{building_id}", json={"longitude": None}
+        ).status_code
+        == 422
+    )
+
     update_response = api_client.patch(
         f"/buildings/{building_id}",
         json={"name": "", "latitude": None, "longitude": None},
@@ -732,6 +732,32 @@ def test_building_routes_cover_crud(api_client: TestClient) -> None:
     assert delete_response.status_code == 204
     assert delete_response.content == b""
     assert api_client.get(f"/buildings/{building_id}").status_code == 404
+
+
+def test_building_delete_retains_row_and_hides_locations(
+    api_client: TestClient,
+) -> None:
+    created = api_client.post(
+        "/buildings", json={"latitude": 46, "longitude": 6}
+    ).json()
+    building_id = UUID(created["id"])
+    url = f"/buildings/{building_id}"
+    assert api_client.get("/buildings/locations").json()[0]["id"] == str(building_id)
+
+    async def read_deleted_at() -> datetime | None:
+        async with AsyncSession(api_client.app.state.building_database) as session:
+            building = await session.get(Building, building_id)
+            assert building is not None
+            return building.deleted_at
+
+    assert api_client.delete(url).status_code == 204
+    deleted_at = asyncio.run(read_deleted_at())
+    assert deleted_at is not None
+    assert api_client.delete(url).status_code == 204
+    assert asyncio.run(read_deleted_at()) == deleted_at
+    assert api_client.patch(url, json={"name": "Stale edit"}).status_code == 404
+    assert api_client.get("/buildings").json() == {"items": [], "total": 0}
+    assert api_client.get("/buildings/locations").json() == []
 
 
 @pytest.mark.parametrize(
@@ -840,7 +866,7 @@ def test_building_routes_validate_payload_and_pagination(
     assert (
         api_client.patch(
             f"/buildings/{building_id}",
-            json={"latitude": None},
+            json={"latitude": 46},
         ).status_code
         == 422
     )

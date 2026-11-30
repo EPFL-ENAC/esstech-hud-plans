@@ -49,12 +49,6 @@ class BuildingUpdate(BaseModel):
         if "name" in self.model_fields_set and self.name is None:
             raise ValueError("name cannot be null")
 
-        coordinate_fields = {"latitude", "longitude"}
-        provided_coordinates = self.model_fields_set & coordinate_fields
-        if provided_coordinates and provided_coordinates != coordinate_fields:
-            raise ValueError("latitude and longitude must be updated together")
-        if provided_coordinates and (self.latitude is None) != (self.longitude is None):
-            raise ValueError("latitude and longitude must both be set or both be null")
         return self
 
 
@@ -122,6 +116,10 @@ class BuildingListItemRead(BuildingRead):
     latest_reconstruction: ReconstructionSummary | None
 
 
+class InvalidBuildingCoordinatesError(Exception):
+    pass
+
+
 class Building(SQLModel, table=True):  # type: ignore[call-arg]
     """A named geographic location owned by an application user."""
 
@@ -160,6 +158,10 @@ class Building(SQLModel, table=True):  # type: ignore[call-arg]
         default_factory=utc_now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
+    deleted_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
     user: User | None = Relationship(
         sa_relationship=relationship("User", back_populates="buildings")
     )
@@ -171,3 +173,20 @@ class Building(SQLModel, table=True):  # type: ignore[call-arg]
             passive_deletes=True,
         )
     )
+
+    def apply_update(self, payload: BuildingUpdate) -> bool:
+        """Apply the supplied fields and report whether a value changed."""
+        changes = payload.model_dump(exclude_unset=True)
+        latitude = changes.get("latitude", self.latitude)
+        longitude = changes.get("longitude", self.longitude)
+        if (latitude is None) != (longitude is None):
+            raise InvalidBuildingCoordinatesError(
+                "latitude and longitude must both be set or both be null"
+            )
+
+        changed = False
+        for name, value in changes.items():
+            if getattr(self, name) != value:
+                setattr(self, name, value)
+                changed = True
+        return changed

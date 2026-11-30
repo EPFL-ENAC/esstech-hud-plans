@@ -84,7 +84,7 @@ async def validate_upload_metadata(
     session: AsyncSession,
 ) -> None:
     upload = await session.get(UserUploads, event.upload_id)
-    if upload is None:
+    if upload is None or upload.deleted_at is not None:
         raise UploadNotFoundError("Upload not found")
     if event.filename != upload.filename or event.size_bytes != upload.size_bytes:
         raise UploadConflictError("Upload event does not match registered metadata")

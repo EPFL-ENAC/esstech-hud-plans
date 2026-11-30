@@ -25,7 +25,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from api.config import config
 from api.db import get_session
 from api.lib.workflows import common, splat_generation
-from api.models.building import Building, BuildingCreate
+from api.models.building import Building, BuildingCreate, BuildingUpdate
 from api.models.idempotency import IdempotencyRecords, IdempotencyStatus
 from api.models.reconstruction import (
     Reconstruction,
@@ -36,10 +36,11 @@ from api.models.uploads import UploadStatus, UserUploads
 from api.models.user import User
 from api.models.workflows import SplatGenerationWorkflowSettings
 from api.services.auth import require_user
-from api.services.buildings import BuildingService
+from api.services.buildings import BuildingNotFoundError, BuildingService
 from api.services.idempotency import IdempotencyInProgressError, IdempotencyService
 from api.services.reconstructions import (
     ReconstructionInputNotFoundError,
+    ReconstructionNotFoundError,
     ReconstructionService,
 )
 from api.services.uploads import UploadConflictError, UserUploadsService
@@ -161,6 +162,173 @@ async def submit_reconstruction(
             settings=settings,
         )
     return await service.schedule_if_ready(reconstruction.id)
+
+
+def test_building_put_route_uses_postgres_upsert(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        async with database(tmp_path, monkeypatch) as state:
+
+            async def session_override() -> AsyncIterator[AsyncSession]:
+                async with AsyncSession(
+                    state.engine, expire_on_commit=False
+                ) as session:
+                    yield session
+
+            other_user_id = uuid4()
+            async with AsyncSession(state.engine) as session:
+                session.add(User(id=other_user_id, keycloak_sub=str(other_user_id)))
+                await session.commit()
+
+            app = FastAPI()
+            app.include_router(building_views.router, prefix="/buildings")
+            app.dependency_overrides[get_session] = session_override
+            current_user_id = state.user_id
+            app.dependency_overrides[require_user] = lambda: User(id=current_user_id)
+            building_id = uuid4()
+            url = f"/buildings/{building_id}"
+            payload = {
+                "name": "Main hall",
+                "address": "Main street",
+                "latitude": 46.5,
+                "longitude": 6.6,
+            }
+
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                assert (
+                    await client.patch(url, json={"name": "Missing"})
+                ).status_code == 404
+                created = await client.put(url, json=payload)
+                assert created.status_code == 200
+                assert created.json()["id"] == str(building_id)
+                assert created.json()["user_id"] == str(state.user_id)
+                assert (await client.put(url, json=payload)).json() == created.json()
+
+                current_user_id = other_user_id
+                assert (
+                    await client.put(url, json={"name": "Foreign"})
+                ).status_code == 404
+                current_user_id = state.user_id
+                assert (await client.get(url)).json() == created.json()
+
+                updated = await client.put(url, json={"name": "Renamed"})
+                assert updated.status_code == 200
+                assert updated.json()["created_at"] == created.json()["created_at"]
+                assert updated.json()["updated_at"] != created.json()["updated_at"]
+                assert updated.json()["name"] == "Renamed"
+                for field in ("address", "latitude", "longitude"):
+                    assert updated.json()[field] is None
+                assert (await client.delete(url)).status_code == 204
+                assert (await client.put(url, json=payload)).status_code == 409
+                assert (await client.get(url)).status_code == 404
+
+    asyncio.run(run())
+
+
+def test_simultaneous_building_upserts_share_one_row(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        async with database(tmp_path, monkeypatch) as state:
+            building_id = uuid4()
+
+            async def upsert(name: str) -> Building:
+                async with AsyncSession(
+                    state.engine, expire_on_commit=False
+                ) as session:
+                    return await BuildingService(session).upsert(
+                        building_id,
+                        user_id=state.user_id,
+                        payload=BuildingCreate(name=name),
+                    )
+
+            first, second = await asyncio.wait_for(
+                asyncio.gather(upsert("First"), upsert("Second")), 5
+            )
+            assert first.id == second.id == building_id
+            assert first.created_at == second.created_at
+            async with AsyncSession(state.engine) as session:
+                saved = await session.get(Building, building_id)
+                assert saved is not None
+                assert saved.name in {first.name, second.name}
+                assert saved.deleted_at is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("operation", ["patch", "submission", "progress"])
+def test_soft_deleted_building_rejects_writes_waiting_for_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    async def run() -> None:
+        async with database(tmp_path, monkeypatch) as state:
+            async with (
+                AsyncSession(state.engine, expire_on_commit=False) as deleting,
+                AsyncSession(state.engine, expire_on_commit=False) as writing,
+            ):
+                parent = await deleting.get(
+                    Building, state.building_id, with_for_update=True
+                )
+                assert parent is not None
+                pid = await writing.scalar(text("SELECT pg_backend_pid()"))
+                assert isinstance(pid, int)
+
+                expected_error: type[Exception]
+                if operation == "patch":
+                    stale = await writing.get(Building, state.building_id)
+                    assert stale is not None
+                    write = BuildingService(writing).update(
+                        stale, BuildingUpdate(name="Stale edit")
+                    )
+                    expected_error = BuildingNotFoundError
+                elif operation == "submission":
+                    write = submit_reconstruction(
+                        writing,
+                        user_id=state.user_id,
+                        building_id=state.building_id,
+                        upload_id=state.upload_id,
+                        settings=SplatGenerationWorkflowSettings(),
+                    )
+                    expected_error = ReconstructionInputNotFoundError
+                else:
+                    await deleting.get(
+                        Reconstruction, state.reconstruction_id, with_for_update=True
+                    )
+                    write = ReconstructionService(writing).record_progress(
+                        state.reconstruction_id, progress=0.5
+                    )
+                    expected_error = ReconstructionNotFoundError
+
+                pending = asyncio.create_task(write)
+                try:
+                    await wait_for_lock(state.engine, pid)
+                finally:
+                    await BuildingService(deleting).soft_delete(
+                        state.building_id, user_id=state.user_id
+                    )
+                with pytest.raises(expected_error):
+                    await asyncio.wait_for(pending, 5)
+
+            async with AsyncSession(state.engine) as session:
+                building = await session.get(Building, state.building_id)
+                reconstruction = await session.get(
+                    Reconstruction, state.reconstruction_id
+                )
+                assert building is not None
+                assert reconstruction is not None
+                assert building.deleted_at is not None
+                assert reconstruction.deleted_at == building.deleted_at
+                assert building.name == "Concurrency test"
+                assert reconstruction.progress == 0.0
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("action", ["cancel", "delete", "running", "complete"])
