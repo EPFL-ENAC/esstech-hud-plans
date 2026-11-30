@@ -102,6 +102,10 @@ export default {
         pagination: 'Pagination de la liste des envois',
         created: 'Créé le {date}',
         uploaded: 'Envoyé le {date}',
+        summary: {
+            savedOnDevice: 'Enregistré sur cet appareil',
+            loadFailed: 'Impossible de charger cet envoi. Veuillez réessayer.',
+        },
         record: {
             action: 'Filmer une vidéo',
             failed: 'L’envoi de {filename} a échoué.',
@@ -352,6 +356,7 @@ export default {
     reconstructions: {
         fromUpload: {
             starting: 'L’envoi démarre',
+            scheduleFailed: 'Impossible de préparer l’envoi. Veuillez réessayer.',
             openForm: 'Ouvrir le formulaire de reconstruction',
             navigationFailed:
                 'Impossible d’ouvrir le formulaire de reconstruction. Veuillez réessayer.',

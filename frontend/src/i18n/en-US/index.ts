@@ -97,6 +97,10 @@ export default {
         pagination: 'Upload list pagination',
         created: 'Created {date}',
         uploaded: 'Uploaded {date}',
+        summary: {
+            savedOnDevice: 'Saved on this device',
+            loadFailed: 'Could not load this upload. Please try again.',
+        },
         record: {
             action: 'Take a video',
             failed: 'The upload of {filename} failed.',
@@ -331,6 +335,7 @@ export default {
     reconstructions: {
         fromUpload: {
             starting: 'Upload is starting',
+            scheduleFailed: 'Could not prepare the upload. Please try again.',
             openForm: 'Open reconstruction form',
             navigationFailed: 'Could not open the reconstruction form. Please try again.',
             pickerNavigationFailed: 'Could not open upload selection. Please try again.',

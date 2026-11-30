@@ -102,6 +102,10 @@ export default {
         pagination: 'Paginación de la lista de archivos',
         created: 'Creado el {date}',
         uploaded: 'Subido el {date}',
+        summary: {
+            savedOnDevice: 'Guardado en este dispositivo',
+            loadFailed: 'No se pudo cargar este archivo. Inténtalo de nuevo.',
+        },
         record: {
             action: 'Grabar un vídeo',
             failed: 'La subida de {filename} ha fallado.',
@@ -344,6 +348,7 @@ export default {
     reconstructions: {
         fromUpload: {
             starting: 'La subida está comenzando',
+            scheduleFailed: 'No se pudo preparar la subida. Inténtalo de nuevo.',
             openForm: 'Abrir el formulario de reconstrucción',
             navigationFailed:
                 'No se pudo abrir el formulario de reconstrucción. Inténtalo de nuevo.',
