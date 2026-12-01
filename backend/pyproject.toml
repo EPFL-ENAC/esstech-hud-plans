@@ -28,6 +28,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.0",
     "sqlmodel>=0.0.38",
     "uvicorn>=0.40.0",
+    "cryptography>=48.0.0",
 ]
 
 [project.optional-dependencies]

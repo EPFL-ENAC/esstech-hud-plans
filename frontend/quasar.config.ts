@@ -106,6 +106,13 @@ export default defineConfig((ctx) => {
         devServer: {
             // https: true,
             open: true, // opens browser window automatically
+            proxy: {
+                '^/powersync(?:/|\\?|$)': {
+                    target: 'http://127.0.0.1:8081',
+                    ws: true,
+                    rewrite: (path) => path.replace(/^\/powersync\/?/, '/'),
+                },
+            },
         },
 
         // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#framework

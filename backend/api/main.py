@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from api.config import config
 from api.db import dispose_engine
 from api.logging_config import setup_logging
+from api.services.powersync import get_powersync_signer
 from api.views.auth import router as auth_router
 from api.views.buildings import router as buildings_router
 from api.views.reconstructions import router as reconstructions_router
@@ -25,6 +26,7 @@ setup_logging()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    get_powersync_signer()
     try:
         yield
     finally:

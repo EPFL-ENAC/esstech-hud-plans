@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:17.10-alpine
+    command: ["postgres", "-c", "wal_level=logical"]
     expose:
       - 5432
     ports:
@@ -11,12 +12,50 @@ services:
         - POSTGRES_DB=${DB_NAME}
         - POSTGRES_HOST=postgres
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
       retries: 5
     volumes:
       - postgres:/var/lib/postgresql/data
+
+  powersync-bootstrap:
+    image: postgres:17.10-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/config/bootstrap.sql"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${DB_NAME}
+      PGUSER: ${DB_USER}
+      PGPASSWORD: ${DB_PASSWORD}
+      PS_REPLICATION_PASSWORD: ${PS_REPLICATION_PASSWORD:?Set PS_REPLICATION_PASSWORD}
+      PS_STORAGE_PASSWORD: ${PS_STORAGE_PASSWORD:?Set PS_STORAGE_PASSWORD}
+    volumes:
+      - ./powersync/bootstrap.sql:/config/bootstrap.sql:ro
+
+  powersync:
+    image: journeyapps/powersync-service:1.29.1
+    command: ["start", "-r", "unified"]
+    depends_on:
+      powersync-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_DB_HOST: postgres
+      PS_DB_NAME: ${DB_NAME}
+      PS_DB_SSLMODE: disable
+      PS_REPLICATION_PASSWORD: ${PS_REPLICATION_PASSWORD:?Set PS_REPLICATION_PASSWORD}
+      PS_STORAGE_PASSWORD: ${PS_STORAGE_PASSWORD:?Set PS_STORAGE_PASSWORD}
+      PS_JWKS_URL: http://host.docker.internal:8000/auth/powersync/jwks
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - '127.0.0.1:8081:8080'
+    volumes:
+      - ./powersync/service.yaml:/config/service.yaml:ro
+      - ./powersync/sync-config.yaml:/config/sync-config.yaml:ro
 
   prefect:
     image: prefecthq/prefect:3.9.1-python3.12

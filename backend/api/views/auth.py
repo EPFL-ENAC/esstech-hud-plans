@@ -1,8 +1,13 @@
+from typing import Annotated
+
 import requests
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from api.config import config
+from api.models.user import User
+from api.services.auth import require_user
+from api.services.powersync import PowerSyncSigner, get_powersync_signer
 
 router = APIRouter()
 
@@ -20,6 +25,10 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str
     expires_in: int
+
+
+class PowerSyncTokenResponse(BaseModel):
+    token: str
 
 
 def _token_url() -> str:
@@ -92,3 +101,25 @@ def exchange_code(req: TokenRequest) -> TokenResponse:
         token_type=payload.get("token_type", "bearer"),
         expires_in=int(payload.get("expires_in", 0)),
     )
+
+
+@router.post("/powersync/token")
+def issue_powersync_token(
+    response: Response,
+    current_user: Annotated[User, Depends(require_user)],
+    signer: Annotated[PowerSyncSigner, Depends(get_powersync_signer)],
+) -> PowerSyncTokenResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return PowerSyncTokenResponse(
+        token=signer.issue(
+            user_id=current_user.id,
+            issuer=config.APP_URL.rstrip("/"),
+        ),
+    )
+
+
+@router.get("/powersync/jwks")
+def get_powersync_jwks(
+    signer: Annotated[PowerSyncSigner, Depends(get_powersync_signer)],
+) -> dict[str, list[dict[str, str]]]:
+    return {"keys": [signer.public_jwk()]}

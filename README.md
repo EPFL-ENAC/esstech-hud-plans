@@ -9,9 +9,15 @@
 
 ## Deploying locally
 
-Setup your environment by running:
+If you already have a local `.env`, copy the three PowerSync settings from
+`.env.example` into it. From the repository root, create the local signing key
+and install the app.
 
 ```bash
+test -f .env.powersync.pem || (
+    umask 077
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out .env.powersync.pem
+)
 make install
 ```
 
@@ -41,8 +47,14 @@ Database schema changes are managed explicitly with Alembic. Use
 `make db-revision name="description"` to generate a revision and
 `make db-downgrade` to roll back one revision.
 
-The Prefect server is included in `make run-db`. In another shell, start the
-local workflow deployment process:
+`make run-db` starts Prefect and PowerSync. A one-shot container waits for
+PostgreSQL, then creates the replication role, storage role, bucket schema, and
+initially empty publication in the HUD database. Reapplying the bootstrap keeps
+existing publication membership. The Quasar dev server forwards `/powersync`
+to the loopback-only PowerSync port 8081, and PowerSync reads the public signing
+key from the host-run API.
+
+In another shell, start the local workflow deployment process:
 
 ```bash
 make run-workflows
@@ -184,6 +196,36 @@ Production containers default to PWA mode and still support normal browser tabs.
 See the [frontend PWA guide](frontend/README.md#browser-and-installed-app) for build
 modes, HTTPS requirements, offline behavior, and the release checklist.
 
+
+## PowerSync on EPFL Kubernetes
+
+Configure PowerSync in `enac-k8s-config` before deploying the HUD images.
+
+1. Confirm PostgreSQL 14 or later, enable `wal_level=logical` on the primary,
+   and restart PostgreSQL. Run a Job that mounts `powersync/bootstrap.sql` and
+   executes the command below. Supply the admin connection via `PGHOST`, `PGDATABASE`,
+   `PGUSER`, and `PGPASSWORD`. Supply `PS_REPLICATION_PASSWORD` and `PS_STORAGE_PASSWORD`
+   from the same role credentials used by the PowerSync Deployment.
+2. Deploy one replica of the PowerSync image pinned in `docker-compose.yml`
+   with the `Recreate` strategy and container args `["start", "-r", "unified"]`.
+   Mount `powersync/service.yaml` and `powersync/sync-config.yaml` under `/config`,
+   and set `POWERSYNC_CONFIG_PATH=/config/service.yaml`. Set `PS_DB_HOST` to the
+   PostgreSQL primary Service, `PS_DB_NAME` to the HUD database, and
+   `PS_DB_SSLMODE=disable` on the private cluster network. Set `PS_JWKS_URL`
+   to the HUD API Service's internal `/auth/powersync/jwks` URL.
+3. Expose a ClusterIP Service named `powersync` on port 8080 in the frontend
+   namespace. Use `/probes/startup` for startup and readiness and
+   `/probes/liveness` for liveness on the PowerSync container. Route
+   `/powersync/*` through the frontend Service with the URI intact and preserve
+   streaming and WebSocket upgrades at the ingress.
+4. Mount an environment-specific RSA signing key as a read-only Secret on the
+   HUD API and set `POWERSYNC_SIGNING_KEY_FILE` to its mounted path. Complete the
+   bootstrap Job and provision the Service and signing Secret before deploying
+   the HUD images.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f /config/bootstrap.sql
+```
 
 ## Updating the terms and conditions
 
