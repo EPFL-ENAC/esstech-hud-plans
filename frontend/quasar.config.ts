@@ -66,7 +66,10 @@ export default defineConfig((ctx) => {
             // polyfillModulePreload: true,
             // distDir
 
-            // extendViteConf (viteConf) {},
+            extendViteConf: () => ({
+                optimizeDeps: { exclude: ['@powersync/web'] },
+                worker: { format: 'es' },
+            }),
             // viteVuePluginOptions: {},
 
             vitePlugins: [

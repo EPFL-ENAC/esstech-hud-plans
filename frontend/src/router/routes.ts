@@ -152,6 +152,18 @@ const routes: RouteRecordRaw[] = [
         ],
     },
 
+    {
+        path: '/app',
+        component: () => import('layouts/PowerSyncLayout.vue'),
+        children: [
+            {
+                path: '',
+                name: 'power-sync-status',
+                component: () => import('pages/PowerSyncStatusPage.vue'),
+            },
+        ],
+    },
+
     // Full-screen camera capture page. The page component owns its layout so
     // the main navigation drawer and footer do not affect it.
     {
