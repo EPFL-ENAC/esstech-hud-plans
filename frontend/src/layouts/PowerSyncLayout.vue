@@ -73,7 +73,9 @@
             @update:model-value="onDetailChanged"
         >
             <q-page-container>
-                <router-view v-if="hasDatabase" name="detail" />
+                <router-view v-if="hasDatabase" name="detail" v-slot="{ Component, route }">
+                    <component :is="Component" :key="route.path" />
+                </router-view>
             </q-page-container>
         </q-drawer>
     </q-layout>

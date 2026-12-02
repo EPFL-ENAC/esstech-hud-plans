@@ -174,8 +174,39 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'building/:id',
                 name: 'app-building',
+                components: {
+                    default: powerSyncLibrary,
+                    detail: () => import('pages/PowerSyncBuildingPage.vue'),
+                },
+                props: { detail: true },
+                meta: { appTab: 'app-library', drawer: true },
+            },
+            {
+                path: 'building/:id/data',
+                name: 'app-building-edit',
                 components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
-                props: { detail: { titleKey: 'buildings.title', back: true } },
+                props: { detail: { titleKey: 'buildings.buildingInformation', back: true } },
+                meta: { appTab: 'app-library', drawer: true },
+            },
+            {
+                path: 'building/:id/reconstruction/:reconstructionId/processing',
+                name: 'app-building-processing',
+                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
+                props: { detail: { titleKey: 'processing.details', back: true } },
+                meta: { appTab: 'app-library', drawer: true },
+            },
+            {
+                path: 'building/:id/reconstruction/:reconstructionId/plan/2d',
+                name: 'app-building-plan-2d',
+                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
+                props: { detail: { titleKey: 'plans.twoDimensional', back: true } },
+                meta: { appTab: 'app-library', drawer: true },
+            },
+            {
+                path: 'building/:id/reconstruction/:reconstructionId/plan/3d',
+                name: 'app-building-plan-3d',
+                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
+                props: { detail: { titleKey: 'plans.threeDimensional', back: true } },
                 meta: { appTab: 'app-library', drawer: true },
             },
             {

@@ -38,170 +38,31 @@
             </template>
             <template #success>
                 <q-list v-if="reconstructions.length" separator class="reconstructions-list">
-                    <q-expansion-item
+                    <ReconstructionListRow
                         v-for="reconstruction in reconstructions"
                         :key="reconstruction.id"
+                        :reconstruction="reconstruction"
                         :model-value="expandedId === reconstruction.id"
-                        expand-separator
+                        :links="{
+                            processing: `/capture/processing/${buildingId}?reconstruction=${reconstruction.id}`,
+                            plan2d: `/building/${buildingId}/plan/2d?reconstruction=${reconstruction.id}`,
+                            plan3d: {
+                                name: 'reconstruction-3d-plan',
+                                params: { buildingId, reconstructionId: reconstruction.id },
+                            },
+                        }"
+                        :delete-disabled="isDeleting"
                         @update:model-value="(open) => setExpanded(reconstruction.id, open)"
+                        @request-delete="confirmDelete(reconstruction)"
                     >
-                        <template #header>
-                            <q-item-section>
-                                <q-item-label class="text-subtitle1 text-weight-medium">
-                                    {{
-                                        t('reconstructions.named', {
-                                            id: reconstruction.id.slice(0, 8),
-                                        })
-                                    }}
-                                </q-item-label>
-                                <q-item-label caption>
-                                    {{ dateFormatter.format(new Date(reconstruction.created_at)) }}
-                                </q-item-label>
-                                <q-item-label>
-                                    <reconstruction-status-chip
-                                        :reconstruction="reconstruction"
-                                        :tooltip="t('reconstructions.attempt')"
-                                    />
-                                </q-item-label>
-                            </q-item-section>
-                        </template>
-                        <div class="q-pa-md">
+                        <template #video="{ active }">
                             <reconstruction-video
-                                v-if="reconstruction.status !== 'waiting_for_upload'"
                                 :building-id="buildingId"
                                 :reconstruction-id="reconstruction.id"
-                                :active="expandedId === reconstruction.id"
+                                :active="active"
                             />
-                            <section
-                                v-if="showProcessingDetails(reconstruction)"
-                                class="q-my-lg"
-                                :aria-label="t('processing.details')"
-                            >
-                                <q-list class="q-gutter-y-md">
-                                    <q-item
-                                        clickable
-                                        :aria-label="t('processing.details')"
-                                        :to="`/capture/processing/${buildingId}?reconstruction=${reconstruction.id}`"
-                                    >
-                                        <q-item-section avatar>
-                                            <q-avatar
-                                                square
-                                                size="48px"
-                                                font-size="31px"
-                                                color="white"
-                                                text-color="primary"
-                                                class="avatar-icon"
-                                            >
-                                                <q-icon name="tune" />
-                                            </q-avatar>
-                                        </q-item-section>
-                                        <q-item-section>
-                                            <q-item-label class="text-subtitle1 text-weight-medium">
-                                                {{ t('processing.details') }}
-                                            </q-item-label>
-                                            <q-item-label caption>
-                                                {{ t('processing.detailsDescription') }}
-                                            </q-item-label>
-                                        </q-item-section>
-                                        <q-item-section side>
-                                            <q-icon name="chevron_right" size="20px" color="dark" />
-                                        </q-item-section>
-                                    </q-item>
-                                </q-list>
-                            </section>
-                            <section
-                                v-else-if="reconstruction.status !== 'cancelled'"
-                                class="q-my-lg"
-                                :aria-label="t('plans.associated')"
-                            >
-                                <h3 class="text-h6 text-weight-bold q-mt-none q-mb-md">
-                                    {{ t('plans.associated') }}
-                                </h3>
-                                <q-list class="q-gutter-y-md">
-                                    <q-item
-                                        clickable
-                                        :aria-label="t('plans.twoDimensional')"
-                                        :disable="!hasSplat(reconstruction)"
-                                        :to="`/building/${buildingId}/plan/2d?reconstruction=${reconstruction.id}`"
-                                    >
-                                        <q-item-section avatar>
-                                            <q-avatar
-                                                square
-                                                size="48px"
-                                                font-size="31px"
-                                                color="white"
-                                                text-color="primary"
-                                                class="avatar-icon"
-                                            >
-                                                <q-icon name="crop_square" />
-                                            </q-avatar>
-                                        </q-item-section>
-                                        <q-item-section>
-                                            <q-item-label class="text-subtitle1 text-weight-medium">
-                                                {{ t('plans.twoDimensional') }}
-                                            </q-item-label>
-                                            <q-item-label caption>
-                                                {{ t('plans.twoDimensionalDescription') }}
-                                            </q-item-label>
-                                        </q-item-section>
-                                        <q-item-section side>
-                                            <q-icon name="chevron_right" size="20px" color="dark" />
-                                        </q-item-section>
-                                    </q-item>
-                                    <q-item
-                                        clickable
-                                        :aria-label="t('plans.threeDimensional')"
-                                        :disable="!hasSplat(reconstruction)"
-                                        :to="{
-                                            name: 'reconstruction-3d-plan',
-                                            params: {
-                                                buildingId,
-                                                reconstructionId: reconstruction.id,
-                                            },
-                                        }"
-                                    >
-                                        <q-item-section avatar>
-                                            <q-avatar
-                                                square
-                                                size="48px"
-                                                font-size="31px"
-                                                color="white"
-                                                text-color="primary"
-                                                class="avatar-icon"
-                                            >
-                                                <q-icon name="view_in_ar" />
-                                            </q-avatar>
-                                        </q-item-section>
-                                        <q-item-section>
-                                            <q-item-label class="text-subtitle1 text-weight-medium">
-                                                {{ t('plans.threeDimensional') }}
-                                            </q-item-label>
-                                            <q-item-label caption>
-                                                {{ t('plans.threeDimensionalDescription') }}
-                                            </q-item-label>
-                                        </q-item-section>
-                                        <q-item-section side>
-                                            <q-icon name="chevron_right" size="20px" color="dark" />
-                                        </q-item-section>
-                                    </q-item>
-                                    <q-tooltip v-if="!hasSplat(reconstruction)">
-                                        {{ t('plans.unavailable') }}
-                                    </q-tooltip>
-                                </q-list>
-                            </section>
-                            <div v-else class="q-my-lg" aria-hidden="true" />
-                            <q-btn
-                                :label="t('reconstructions.deleteCapture')"
-                                outline
-                                color="negative"
-                                class="full-width"
-                                unelevated
-                                no-caps
-                                :disable="isDeleting"
-                                @click="confirmDelete(reconstruction)"
-                            />
-                        </div>
-                    </q-expansion-item>
+                        </template>
+                    </ReconstructionListRow>
                 </q-list>
                 <p v-else class="q-px-md text-grey-7" role="status">
                     {{ offset === 0 ? t('reconstructions.empty') : t('reconstructions.emptyPage') }}
@@ -224,17 +85,13 @@ import QueryStateSwitcher from 'src/components/QueryStateSwitcher.vue';
 import ListPaginator from 'src/components/ListPaginator.vue';
 import { computed, ref, toRef, watch } from 'vue';
 import { useQuasar } from 'quasar';
-import ReconstructionStatusChip from 'src/components/ReconstructionStatusChip.vue';
+import ReconstructionListRow from 'src/components/ReconstructionListRow.vue';
 import ReconstructionVideo from 'src/components/ReconstructionVideo.vue';
-import {
-    deleteReconstruction,
-    isReconstructionProcessing,
-    type Reconstruction,
-} from 'src/lib/buildings';
+import { deleteReconstruction, type Reconstruction } from 'src/lib/buildings';
 import { RECONSTRUCTIONS_PAGE_SIZE, useReconstructionsQuery } from 'src/queries/reconstructions';
 import { useI18n } from 'vue-i18n';
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const $q = useQuasar();
 
 const props = defineProps<{ buildingId: string }>();
@@ -246,14 +103,6 @@ watch(offset, () => {
 const query = useReconstructionsQuery(toRef(props, 'buildingId'), offset);
 const { data, state, refetch, isForegroundLoading: isLoading } = query;
 const reconstructions = computed(() => data.value?.items ?? []);
-const dateFormatter = computed(
-    () =>
-        new Intl.DateTimeFormat(locale.value, {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-        }),
-);
-
 function setExpanded(id: string, open: boolean) {
     if (open) expandedId.value = id;
     else if (expandedId.value === id) expandedId.value = null;
@@ -299,12 +148,6 @@ async function deleteCapture(reconstruction: Reconstruction) {
     } finally {
         deletingId.value = null;
     }
-}
-function hasSplat(reconstruction: Reconstruction): boolean {
-    return reconstruction.status === 'completed' && reconstruction.splat_path !== null;
-}
-function showProcessingDetails(reconstruction: Reconstruction): boolean {
-    return isReconstructionProcessing(reconstruction.status) || reconstruction.status === 'failed';
 }
 watch(reconstructions, (rows) => {
     if (!rows.some(({ id }) => id === expandedId.value)) expandedId.value = null;

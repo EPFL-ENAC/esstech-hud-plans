@@ -179,6 +179,9 @@ export interface Reconstruction {
     updated_at: string;
 }
 
+export type ReconstructionListItem = ReconstructionSummary &
+    Pick<Reconstruction, 'created_at' | 'splat_path'>;
+
 export function getCurrentUser(): Promise<CurrentUser> {
     return requestJson('/user/me');
 }

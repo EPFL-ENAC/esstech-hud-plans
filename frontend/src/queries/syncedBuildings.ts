@@ -76,3 +76,16 @@ export function useSyncedBuildings(options: MaybeRefOrGetter<BuildingsQuery>) {
 
     return { buildings, total, isLoading, error };
 }
+
+export function useSyncedBuilding(id: MaybeRefOrGetter<string>) {
+    const { data, isLoading, error } = useQuery<Building>(
+        `SELECT id, user_id, name, address, latitude, longitude, created_at, updated_at
+         FROM buildings
+         WHERE id = ? AND deleted_at IS NULL`,
+        computed(() => [toValue(id)]),
+        { streams: [{ name: 'owned_buildings', waitForStream: true }] },
+    );
+    const building = computed(() => data.value.find((row) => row.id === toValue(id)));
+
+    return { building, isLoading, error };
+}
