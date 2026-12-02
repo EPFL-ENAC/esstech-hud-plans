@@ -184,8 +184,11 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'building/:id/data',
                 name: 'app-building-edit',
-                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
-                props: { detail: { titleKey: 'buildings.buildingInformation', back: true } },
+                components: {
+                    default: powerSyncLibrary,
+                    detail: () => import('pages/PowerSyncBuildingDataPage.vue'),
+                },
+                props: { detail: true },
                 meta: { appTab: 'app-library', drawer: true },
             },
             {
