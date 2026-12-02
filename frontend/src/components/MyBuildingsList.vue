@@ -31,44 +31,12 @@
             </template>
             <template #success>
                 <q-list v-if="buildings.length" separator class="my-buildings-list">
-                    <q-item
+                    <BuildingListRow
                         v-for="building in buildings"
                         :key="building.id"
-                        clickable
+                        :building="building"
                         :to="`/building/${building.id}`"
-                    >
-                        <q-item-section avatar>
-                            <q-avatar
-                                square
-                                size="72px"
-                                color="white"
-                                text-color="primary"
-                                class="avatar-icon"
-                            >
-                                <floor-plan-thumb />
-                            </q-avatar>
-                        </q-item-section>
-                        <q-item-section>
-                            <q-item-label class="building-name text-subtitle1 text-weight-medium">
-                                {{ building.name.trim() || t('buildings.untitled') }}
-                            </q-item-label>
-                            <q-item-label caption>
-                                {{
-                                    t('buildings.list.created', {
-                                        date: formatCreatedAt(building.created_at),
-                                    })
-                                }}
-                            </q-item-label>
-                            <q-item-label>
-                                <reconstruction-status-chip
-                                    :reconstruction="building.latest_reconstruction"
-                                />
-                            </q-item-label>
-                        </q-item-section>
-                        <q-item-section side>
-                            <q-icon name="chevron_right" size="20px" color="dark" />
-                        </q-item-section>
-                    </q-item>
+                    />
                 </q-list>
                 <p v-else class="q-px-md text-grey-7" role="status">
                     {{ emptyMessage }}
@@ -87,16 +55,15 @@
 </template>
 
 <script setup lang="ts">
-import QueryStateSwitcher from 'src/components/QueryStateSwitcher.vue';
-import ListPaginator from 'src/components/ListPaginator.vue';
 import { computed, ref, watch } from 'vue';
-import FloorPlanThumb from 'src/components/FloorPlanThumb.vue';
-import ReconstructionStatusChip from 'src/components/ReconstructionStatusChip.vue';
+import { useI18n } from 'vue-i18n';
+import BuildingListRow from 'src/components/BuildingListRow.vue';
+import ListPaginator from 'src/components/ListPaginator.vue';
+import QueryStateSwitcher from 'src/components/QueryStateSwitcher.vue';
 import type { ReconstructionStatusFilter } from 'src/lib/buildings';
 import { MY_BUILDINGS_PAGE_SIZE, useMyBuildingsQuery } from 'src/queries/buildings';
-import { useI18n } from 'vue-i18n';
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 
 const props = defineProps<{
     search?: string | null;
@@ -118,18 +85,6 @@ const emptyMessage = computed(() => {
     return normalizedSearch.value ? t('buildings.list.noMatches') : t('buildings.list.empty');
 });
 const buildings = computed(() => data.value?.items ?? []);
-const dateFormatter = computed(
-    () =>
-        new Intl.DateTimeFormat(locale.value, {
-            year: 'numeric',
-            month: 'short',
-            day: 'numeric',
-        }),
-);
-
-function formatCreatedAt(value: string): string {
-    return dateFormatter.value.format(new Date(value));
-}
 </script>
 
 <style scoped>
@@ -140,9 +95,5 @@ function formatCreatedAt(value: string): string {
 .my-buildings-list {
     border-top: 1px solid rgba(0, 0, 0, 0.12);
     border-bottom: 1px solid rgba(0, 0, 0, 0.12);
-}
-
-.building-name {
-    overflow-wrap: anywhere;
 }
 </style>

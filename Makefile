@@ -31,7 +31,9 @@ drop-db:
 	docker compose down --volumes
 
 db-upgrade:
-	cd backend && make db-upgrade
+	cd backend && $(MAKE) db-upgrade
+	docker compose run --rm --no-deps powersync-bootstrap
+	docker compose up -d --no-deps --force-recreate powersync
 
 db-downgrade:
 	cd backend && make db-downgrade

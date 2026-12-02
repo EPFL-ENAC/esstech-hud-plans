@@ -1,20 +1,92 @@
 <template>
-    <q-layout>
+    <q-layout view="hhh Lpr lFf" class="app-layout">
         <q-page-container>
             <q-banner v-if="startupFailed" class="bg-red-1 text-negative q-ma-md" role="alert">
                 {{ t('powerSync.startupFailed') }}
             </q-banner>
-            <router-view v-if="hasDatabase" />
+            <router-view v-if="hasDatabase" v-slot="{ Component }">
+                <keep-alive include="PowerSyncLibraryPage">
+                    <component :is="Component" />
+                </keep-alive>
+            </router-view>
         </q-page-container>
+
+        <q-footer v-if="$q.screen.lt.md" bordered class="bg-white footer-tabs">
+            <q-tabs
+                :model-value="activeTab"
+                no-caps
+                align="justify"
+                active-color="primary"
+                indicator-color="transparent"
+                class="text-grey-7"
+            >
+                <q-tab
+                    v-for="tab in tabs"
+                    :key="tab.name"
+                    :name="tab.name"
+                    :icon="tab.icon"
+                    :label="t(tab.label)"
+                    @click="router.push({ name: tab.name })"
+                />
+            </q-tabs>
+        </q-footer>
+
+        <q-drawer side="left" show-if-above :breakpoint="1024" bordered :width="220">
+            <div class="q-pa-md text-subtitle2 text-weight-medium text-grey-8">
+                {{ t('navigation.title') }}
+            </div>
+            <q-list padding>
+                <q-item
+                    v-for="tab in tabs"
+                    :key="tab.name"
+                    clickable
+                    v-ripple
+                    :active="activeTab === tab.name"
+                    :to="{ name: tab.name }"
+                >
+                    <q-item-section avatar>
+                        <q-icon :name="tab.icon" />
+                    </q-item-section>
+                    <q-item-section>{{ t(tab.label) }}</q-item-section>
+                </q-item>
+            </q-list>
+        </q-drawer>
+
+        <div
+            class="detail-drawer-scrim"
+            :class="{ 'detail-drawer-scrim--open': detailOpen }"
+            aria-hidden="true"
+            @mousedown.stop.prevent
+            @touchstart.stop.prevent
+            @touchmove.stop.prevent
+            @wheel.stop.prevent
+        ></div>
+
+        <q-drawer
+            :model-value="detailOpen"
+            side="right"
+            overlay
+            :bordered="!$q.screen.lt.md"
+            :breakpoint="0"
+            :width="$q.screen.lt.md ? $q.screen.width : 650"
+            :style="$q.screen.lt.md ? { bottom: 'var(--footer-height)' } : undefined"
+            @update:model-value="onDetailChanged"
+        >
+            <q-page-container>
+                <router-view v-if="hasDatabase" name="detail" />
+            </q-page-container>
+        </q-drawer>
     </q-layout>
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { usePowerSyncSessionAndProvide } from 'src/composables/usePowerSyncSession';
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const { hasDatabase, startupFailed } = usePowerSyncSessionAndProvide({
     onSessionEnd(nextOwnerId) {
@@ -27,4 +99,79 @@ const { hasDatabase, startupFailed } = usePowerSyncSessionAndProvide({
         window.location.reload();
     },
 });
+
+const tabs = [
+    { name: 'app-home', icon: 'home', label: 'navigation.home' },
+    { name: 'app-capture', icon: 'photo_camera', label: 'navigation.capture' },
+    { name: 'app-library', icon: 'list', label: 'navigation.library' },
+    { name: 'app-more', icon: 'more_horiz', label: 'navigation.more' },
+] as const;
+const activeTab = computed(() => tabs.find((tab) => tab.name === route.meta.appTab)?.name);
+const detailOpen = ref(false);
+let lastNavigationAt = 0;
+
+watch(
+    () => route.fullPath,
+    () => {
+        lastNavigationAt = Date.now();
+        detailOpen.value = route.meta.drawer === true;
+    },
+    { immediate: true, flush: 'sync' },
+);
+
+function onDetailChanged(opened: boolean) {
+    if (opened) {
+        detailOpen.value = true;
+        return;
+    }
+
+    // Quasar can emit a close while processing a route change.
+    if (Date.now() - lastNavigationAt < 300) return;
+
+    if (route.meta.drawer === true) {
+        void router.replace({ name: 'app-library' });
+    }
+}
 </script>
+
+<style scoped>
+.app-layout {
+    --footer-height: calc(56px + env(safe-area-inset-bottom));
+}
+
+.footer-tabs .q-tabs,
+.footer-tabs .q-tab {
+    min-height: 56px;
+}
+
+.footer-tabs {
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+}
+
+/* Clear the left navigation offset inside the detail drawer. */
+:deep(.q-drawer--right .q-page-container) {
+    padding: 0 !important;
+}
+
+:deep(.q-drawer--right .q-page-sticky) {
+    left: 0 !important;
+}
+
+.detail-drawer-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 1999;
+    background: rgba(0, 0, 0, 0.4);
+    opacity: 0;
+    pointer-events: none;
+    user-select: none;
+    transition: opacity 0.12s;
+}
+
+.detail-drawer-scrim--open {
+    opacity: 1;
+    pointer-events: auto;
+}
+</style>

@@ -22,4 +22,26 @@ SELECT 'CREATE PUBLICATION powersync'
 WHERE NOT EXISTS (SELECT FROM pg_publication WHERE pubname = 'powersync')
 \gexec
 
+SELECT format(
+    'GRANT SELECT ON TABLE public.%I TO powersync_replication',
+    tablename
+)
+FROM pg_tables
+WHERE schemaname = 'public'
+  AND tablename IN ('buildings', 'reconstructions')
+\gexec
+
+SELECT format('ALTER PUBLICATION powersync ADD TABLE public.%I', source.tablename)
+FROM pg_tables AS source
+WHERE source.schemaname = 'public'
+  AND source.tablename IN ('buildings', 'reconstructions')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM pg_publication_tables AS published
+    WHERE published.pubname = 'powersync'
+      AND published.schemaname = source.schemaname
+      AND published.tablename = source.tablename
+  )
+\gexec
+
 COMMIT;

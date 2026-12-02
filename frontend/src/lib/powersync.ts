@@ -1,6 +1,8 @@
 import {
     PowerSyncDatabase,
     Schema,
+    Table,
+    column,
     type CommonPowerSyncDatabase,
     type PowerSyncBackendConnector,
     type PowerSyncCredentials,
@@ -8,7 +10,40 @@ import {
 import { requestJson } from 'src/lib/api';
 import { getAuthSubject, isAuthenticated } from 'src/lib/auth';
 
-const schema = new Schema({});
+const schema = new Schema({
+    buildings: new Table({
+        user_id: column.text,
+        name: column.text,
+        search_name: column.text,
+        address: column.text,
+        latitude: column.real,
+        longitude: column.real,
+        created_at: column.text,
+        updated_at: column.text,
+        deleted_at: column.text,
+    }),
+    reconstructions: new Table(
+        {
+            building_id: column.text,
+            upload_id: column.text,
+            prefect_workflow_id: column.text,
+            status: column.text,
+            progress: column.real,
+            error_message: column.text,
+            settings: column.text,
+            workspace_directory: column.text,
+            input_video_path: column.text,
+            raw_frames_directory: column.text,
+            frames_directory: column.text,
+            colmap_directory: column.text,
+            splat_path: column.text,
+            created_at: column.text,
+            updated_at: column.text,
+            deleted_at: column.text,
+        },
+        { indexes: { latest_by_building: ['building_id', '-created_at'] } },
+    ),
+});
 
 export class Connector implements PowerSyncBackendConnector {
     constructor(

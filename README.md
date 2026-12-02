@@ -49,10 +49,12 @@ Database schema changes are managed explicitly with Alembic. Use
 
 `make run-db` starts Prefect and PowerSync. A one-shot container waits for
 PostgreSQL, then creates the replication role, storage role, bucket schema, and
-initially empty publication in the HUD database. Reapplying the bootstrap keeps
-existing publication membership. The Quasar dev server forwards `/powersync`
-to the loopback-only PowerSync port 8081, and PowerSync reads the public signing
-key from the host-run API.
+publication in the HUD database. `make db-upgrade` reruns this bootstrap after
+Alembic so it can grant read access and add the buildings and reconstructions
+tables to the publication. It then recreates PowerSync to load the sync config.
+The Quasar dev server forwards `/powersync` to the loopback-only PowerSync port
+8081, and PowerSync reads the public signing key from the host-run API. Open
+`/#/app` for the PowerSync Library or `/#/app/status` for sync diagnostics.
 
 In another shell, start the local workflow deployment process:
 
@@ -199,11 +201,12 @@ modes, HTTPS requirements, offline behavior, and the release checklist.
 
 ## PowerSync on EPFL Kubernetes
 
-Configure PowerSync in `enac-k8s-config` before deploying the HUD images.
+Configure PowerSync in `enac-k8s-config` before deploying the frontend.
 
 1. Confirm PostgreSQL 14 or later, enable `wal_level=logical` on the primary,
-   and restart PostgreSQL. Run a Job that mounts `powersync/bootstrap.sql` and
-   executes the command below. Supply the admin connection via `PGHOST`, `PGDATABASE`,
+   and restart PostgreSQL. Apply the HUD Alembic migrations, then run a Job that
+   mounts `powersync/bootstrap.sql` and executes the command below. Supply the
+   admin connection via `PGHOST`, `PGDATABASE`,
    `PGUSER`, and `PGPASSWORD`. Supply `PS_REPLICATION_PASSWORD` and `PS_STORAGE_PASSWORD`
    from the same role credentials used by the PowerSync Deployment.
 2. Deploy one replica of the PowerSync image pinned in `docker-compose.yml`
@@ -221,11 +224,16 @@ Configure PowerSync in `enac-k8s-config` before deploying the HUD images.
 4. Mount an environment-specific RSA signing key as a read-only Secret on the
    HUD API and set `POWERSYNC_SIGNING_KEY_FILE` to its mounted path. Complete the
    bootstrap Job and provision the Service and signing Secret before deploying
-   the HUD images.
+   the frontend.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f /config/bootstrap.sql
 ```
+
+The buildings stream uses one bucket per non-deleted building under the account
+plus one account bucket. Before rollout, check that staging accounts each have
+fewer than 1,000 non-deleted buildings to stay within PowerSync's default
+per-connection bucket limit.
 
 ## Updating the terms and conditions
 

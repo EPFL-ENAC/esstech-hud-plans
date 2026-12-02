@@ -1,5 +1,8 @@
 import type { RouteRecordRaw } from 'vue-router';
 
+const powerSyncLibrary = () => import('pages/PowerSyncLibraryPage.vue');
+const powerSyncPlaceholder = () => import('pages/PowerSyncPlaceholderPage.vue');
+
 const routes: RouteRecordRaw[] = [
     {
         path: '/',
@@ -158,6 +161,46 @@ const routes: RouteRecordRaw[] = [
         children: [
             {
                 path: '',
+                name: 'app-library',
+                component: powerSyncLibrary,
+                meta: { appTab: 'app-library' },
+            },
+            {
+                path: 'library/map',
+                name: 'app-library-map',
+                component: powerSyncLibrary,
+                meta: { appTab: 'app-library' },
+            },
+            {
+                path: 'building/:id',
+                name: 'app-building',
+                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
+                props: { detail: { titleKey: 'buildings.title', back: true } },
+                meta: { appTab: 'app-library', drawer: true },
+            },
+            {
+                path: 'home',
+                name: 'app-home',
+                component: powerSyncPlaceholder,
+                props: { titleKey: 'navigation.home' },
+                meta: { appTab: 'app-home' },
+            },
+            {
+                path: 'capture',
+                name: 'app-capture',
+                component: powerSyncPlaceholder,
+                props: { titleKey: 'reconstructions.fromUpload.title', back: true },
+                meta: { appTab: 'app-capture' },
+            },
+            {
+                path: 'more',
+                name: 'app-more',
+                component: powerSyncPlaceholder,
+                props: { titleKey: 'navigation.more' },
+                meta: { appTab: 'app-more' },
+            },
+            {
+                path: 'status',
                 name: 'power-sync-status',
                 component: () => import('pages/PowerSyncStatusPage.vue'),
             },
