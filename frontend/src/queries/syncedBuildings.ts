@@ -102,6 +102,17 @@ export function useSyncedBuildings(options: MaybeRefOrGetter<BuildingsQuery>) {
     return { buildings, total, isLoading, error };
 }
 
+export function useSyncedBuildingOptions() {
+    return useQuery<Pick<Building, 'id' | 'name'>>(
+        `SELECT id, name
+         FROM buildings
+         WHERE deleted_at IS NULL
+         ORDER BY created_at DESC, id DESC`,
+        [],
+        { streams: [{ name: 'owned_buildings', waitForStream: true }] },
+    );
+}
+
 export function useSyncedBuildingLocations() {
     return useQuery<BuildingLocation>(
         `SELECT id, name, latitude, longitude
