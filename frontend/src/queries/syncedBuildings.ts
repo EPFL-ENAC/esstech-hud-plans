@@ -4,6 +4,7 @@ import {
     ACTIVE_RECONSTRUCTION_STATUSES,
     type Building,
     type BuildingListItem,
+    type BuildingLocation,
     type ReconstructionStatus,
     type ReconstructionStatusFilter,
 } from 'src/lib/buildings';
@@ -99,6 +100,19 @@ export function useSyncedBuildings(options: MaybeRefOrGetter<BuildingsQuery>) {
     const total = computed(() => data.value[0]?.total ?? 0);
 
     return { buildings, total, isLoading, error };
+}
+
+export function useSyncedBuildingLocations() {
+    return useQuery<BuildingLocation>(
+        `SELECT id, name, latitude, longitude
+         FROM buildings
+         WHERE deleted_at IS NULL
+           AND latitude BETWEEN -90 AND 90
+           AND longitude BETWEEN -180 AND 180
+         ORDER BY id`,
+        [],
+        { streams: [{ name: 'owned_buildings', waitForStream: true }] },
+    );
 }
 
 export function useSyncedBuilding(id: MaybeRefOrGetter<string>) {

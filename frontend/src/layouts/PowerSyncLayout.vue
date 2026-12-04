@@ -6,7 +6,10 @@
             </q-banner>
             <router-view v-if="hasDatabase" v-slot="{ Component }">
                 <keep-alive :include="['PowerSyncHomePage', 'PowerSyncLibraryPage']">
-                    <component :is="showHomeBehindDrawer ? PowerSyncHomePage : Component" />
+                    <component
+                        :is="showHomeBehindDrawer ? PowerSyncHomePage : Component"
+                        v-bind="showMapBehindDrawer ? { showMapBehindDrawer: true } : {}"
+                    />
                 </keep-alive>
             </router-view>
         </q-page-container>
@@ -114,13 +117,18 @@ const tabs = [
     { name: 'app-library', icon: 'list', label: 'navigation.library' },
     { name: 'app-more', icon: 'more_horiz', label: 'navigation.more' },
 ] as const;
-const drawerBackground = ref<'app-home' | 'app-library'>('app-library');
+const drawerBackground = ref<'app-home' | 'app-library' | 'app-library-map'>('app-library');
 const showHomeBehindDrawer = computed(
     () => route.meta.drawer === true && drawerBackground.value === 'app-home',
 );
+const showMapBehindDrawer = computed(
+    () => route.meta.drawer === true && drawerBackground.value === 'app-library-map',
+);
 const activeTab = computed(() => {
-    const name = route.meta.drawer === true ? drawerBackground.value : route.meta.appTab;
-    return tabs.find((tab) => tab.name === name)?.name;
+    if (route.meta.drawer === true) {
+        return showHomeBehindDrawer.value ? 'app-home' : 'app-library';
+    }
+    return tabs.find((tab) => tab.name === route.meta.appTab)?.name;
 });
 const detailOpen = ref(false);
 let lastNavigationAt = 0;
@@ -131,7 +139,10 @@ watch(
         lastNavigationAt = Date.now();
         detailOpen.value = route.meta.drawer === true;
         if (!detailOpen.value) {
-            drawerBackground.value = route.name === 'app-home' ? 'app-home' : 'app-library';
+            drawerBackground.value =
+                route.name === 'app-home' || route.name === 'app-library-map'
+                    ? route.name
+                    : 'app-library';
         }
     },
     { immediate: true, flush: 'sync' },

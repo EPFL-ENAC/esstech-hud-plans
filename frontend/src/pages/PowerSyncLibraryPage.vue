@@ -39,15 +39,15 @@
             </template>
         </q-input>
 
-        <power-sync-buildings-list v-show="tab === 'list'" :search="search" />
-        <div v-if="tab === 'map'" class="q-px-md">
-            <q-card flat bordered square class="bg-grey-2 map-placeholder" aria-hidden="true" />
-        </div>
+        <keep-alive>
+            <power-sync-buildings-list v-if="tab === 'list'" :search="search" />
+            <power-sync-buildings-map v-else />
+        </keep-alive>
     </q-page>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import PageHeader from 'src/components/PageHeader.vue';
@@ -55,19 +55,20 @@ import PowerSyncBuildingsList from 'src/components/PowerSyncBuildingsList.vue';
 
 defineOptions({ name: 'PowerSyncLibraryPage' });
 
+const props = defineProps<{ showMapBehindDrawer?: boolean }>();
+const PowerSyncBuildingsMap = defineAsyncComponent(
+    () => import('src/components/PowerSyncBuildingsMap.vue'),
+);
+
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const search = ref<string | null>(null);
-const tab = computed(() => (route.name === 'app-library-map' ? 'map' : 'list'));
+const tab = computed(() =>
+    route.name === 'app-library-map' || props.showMapBehindDrawer ? 'map' : 'list',
+);
 
 function selectTab(value: 'list' | 'map') {
     void router.push({ name: value === 'map' ? 'app-library-map' : 'app-library' });
 }
 </script>
-
-<style scoped>
-.map-placeholder {
-    height: clamp(320px, 65vh, 600px);
-}
-</style>
