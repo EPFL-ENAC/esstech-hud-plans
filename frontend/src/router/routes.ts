@@ -200,8 +200,16 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'building/:id/reconstruction/:reconstructionId/processing',
                 name: 'app-building-processing',
-                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
-                props: { detail: { titleKey: 'processing.details', back: true } },
+                components: {
+                    default: powerSyncLibrary,
+                    detail: () => import('pages/PowerSyncProcessingPage.vue'),
+                },
+                props: {
+                    detail: ({ params }) => ({
+                        buildingId: String(params.id),
+                        reconstructionId: String(params.reconstructionId),
+                    }),
+                },
                 meta: { appTab: 'app-library', drawer: true },
             },
             {

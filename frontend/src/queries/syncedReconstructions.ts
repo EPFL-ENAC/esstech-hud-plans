@@ -1,6 +1,6 @@
 import { useQuery } from '@powersync/vue';
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import type { ReconstructionListItem } from 'src/lib/buildings';
+import type { Reconstruction, ReconstructionListItem } from 'src/lib/buildings';
 
 interface ReconstructionsQuery {
     buildingId: string;
@@ -9,6 +9,10 @@ interface ReconstructionsQuery {
 }
 
 type ReconstructionPageRow = { total: number } & ({ id: null } | ReconstructionListItem);
+type ProcessingDetails = Pick<
+    Reconstruction,
+    'id' | 'building_id' | 'status' | 'progress' | 'error_message'
+>;
 
 const RECONSTRUCTIONS_PAGE_SQL = `
     WITH attempts AS (
@@ -49,4 +53,27 @@ export function useSyncedReconstructions(options: MaybeRefOrGetter<Reconstructio
     const total = computed(() => data.value[0]?.total ?? 0);
 
     return { reconstructions, total, isLoading, error };
+}
+
+export function useSyncedReconstruction(
+    buildingId: MaybeRefOrGetter<string>,
+    reconstructionId: MaybeRefOrGetter<string>,
+) {
+    const parameters = computed(() => [toValue(buildingId), toValue(reconstructionId)]);
+    const { data, isLoading, error } = useQuery<ProcessingDetails>(
+        `SELECT id, building_id, status, progress, error_message
+         FROM reconstructions
+         WHERE building_id = ? AND id = ? AND deleted_at IS NULL`,
+        parameters,
+        { streams: [{ name: 'owned_buildings', waitForStream: true }] },
+    );
+
+    const reconstruction = computed(() =>
+        data.value.find(
+            (row) =>
+                row.building_id === toValue(buildingId) && row.id === toValue(reconstructionId),
+        ),
+    );
+
+    return { reconstruction, isLoading, error };
 }
