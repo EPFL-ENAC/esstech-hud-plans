@@ -2,6 +2,7 @@ import {
     PowerSyncDatabase,
     Schema,
     Table,
+    UpdateType,
     column,
     type CommonPowerSyncDatabase,
     type PowerSyncBackendConnector,
@@ -9,19 +10,24 @@ import {
 } from '@powersync/web';
 import { requestJson } from 'src/lib/api';
 import { getAuthSubject, isAuthenticated } from 'src/lib/auth';
+import { uploadNextTransaction, type UploadHandlers } from 'src/lib/powerSyncUpload';
+import { uploadBuildingPatch } from 'src/lib/syncedBuildingWrites';
 
 const schema = new Schema({
-    buildings: new Table({
-        user_id: column.text,
-        name: column.text,
-        search_name: column.text,
-        address: column.text,
-        latitude: column.real,
-        longitude: column.real,
-        created_at: column.text,
-        updated_at: column.text,
-        deleted_at: column.text,
-    }),
+    buildings: new Table(
+        {
+            user_id: column.text,
+            name: column.text,
+            search_name: column.text,
+            address: column.text,
+            latitude: column.real,
+            longitude: column.real,
+            created_at: column.text,
+            updated_at: column.text,
+            deleted_at: column.text,
+        },
+        { ignoreEmptyUpdates: true },
+    ),
     reconstructions: new Table(
         {
             building_id: column.text,
@@ -45,10 +51,15 @@ const schema = new Schema({
     ),
 });
 
+const uploadHandlers: UploadHandlers = new Map([
+    ['buildings', { [UpdateType.PATCH]: uploadBuildingPatch }],
+]);
+
 export class Connector implements PowerSyncBackendConnector {
     constructor(
         private readonly ownerId: string,
         private readonly signal: AbortSignal,
+        private readonly onUploadRejected: (messageKey: string) => void,
     ) {}
 
     async fetchCredentials(): Promise<PowerSyncCredentials | null> {
@@ -69,10 +80,11 @@ export class Connector implements PowerSyncBackendConnector {
     }
 
     async uploadData(database: CommonPowerSyncDatabase): Promise<void> {
-        const transaction = await database.getNextCrudTransaction();
-        if (!transaction) return;
-
-        throw new Error('PowerSync uploads are not configured');
+        await uploadNextTransaction(database, uploadHandlers, {
+            signal: this.signal,
+            isCurrent: () => this.isCurrentSession(),
+            onRejected: this.onUploadRejected,
+        });
     }
 
     private isCurrentSession(): boolean {

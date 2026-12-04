@@ -16,11 +16,11 @@
                 </div>
             </template>
 
-            <q-form v-if="draft" class="q-mb-lg" @submit.prevent>
+            <q-form v-if="draft" class="q-mb-lg" :aria-busy="isSaving" @submit="save">
                 <h2 class="text-h6 text-weight-bold q-mb-md">
                     {{ t('buildings.localization') }}
                 </h2>
-                <building-details-editor v-model="draft" />
+                <building-details-editor v-model="draft" :disable="isSaving" />
                 <q-btn
                     type="submit"
                     :label="t('common.save')"
@@ -28,8 +28,12 @@
                     class="full-width q-mt-md"
                     unelevated
                     no-caps
-                    disable
+                    :loading="isSaving"
+                    :disable="!canSave"
                 />
+                <q-banner v-if="saveError" class="bg-red-1 text-negative q-mt-md" role="alert">
+                    {{ saveError }}
+                </q-banner>
             </q-form>
             <p v-else class="text-negative" role="alert">
                 {{ t('buildings.notFound') }}
@@ -100,20 +104,37 @@
 </template>
 
 <script setup lang="ts">
-import { useStatus } from '@powersync/vue';
-import { computed, ref } from 'vue';
+import { usePowerSync, useStatus } from '@powersync/vue';
+import { useQuasar } from 'quasar';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import BuildingDetailsEditor from 'src/components/BuildingDetailsEditor.vue';
 import PageHeader from 'src/components/PageHeader.vue';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
-import type { BuildingCreate } from 'src/lib/buildings';
+import { isValidBuildingCreate, type BuildingCreate } from 'src/lib/buildings';
+import {
+    getBuildingChanges,
+    saveBuildingLocally,
+    toBuildingDetails,
+    type BuildingDetails,
+} from 'src/lib/syncedBuildingWrites';
 import { useSyncedBuilding } from 'src/queries/syncedBuildings';
 
 const props = defineProps<{ id: string }>();
 const { t } = useI18n();
+const $q = useQuasar();
+const db = usePowerSync();
 const status = useStatus();
 const { building, isLoading, error: queryError } = useSyncedBuilding(() => props.id);
-const editedDetails = ref<BuildingCreate | null>(null);
+const baseline = ref<BuildingDetails | null>(null);
+const draft = ref<BuildingCreate | null>(null);
+const isSaving = ref(false);
+const saveError = ref('');
+let open = true;
+
+onScopeDispose(() => {
+    open = false;
+});
 
 const buildingName = computed(() =>
     building.value ? building.value.name.trim() || t('buildings.untitled') : t('buildings.title'),
@@ -122,24 +143,63 @@ const error = computed(
     () => queryError.value ?? (isLoading.value ? status.value.downloadError : undefined),
 );
 
-const draft = computed<BuildingCreate | null>({
-    get() {
-        const current = building.value;
-        if (!current) return null;
+const patch = computed(() =>
+    draft.value && baseline.value
+        ? getBuildingChanges(baseline.value, toBuildingDetails(draft.value))
+        : {},
+);
+const isDirty = computed(() => Object.keys(patch.value).length > 0);
 
-        return (
-            editedDetails.value ?? {
-                name: current.name,
-                address: current.address,
-                latitude: current.latitude,
-                longitude: current.longitude,
-            }
-        );
+watch(
+    building,
+    (current) => {
+        if (current && isDirty.value) return;
+        baseline.value = current ? toBuildingDetails(current) : null;
+        draft.value = baseline.value ? { ...baseline.value } : null;
     },
-    set(details) {
-        editedDetails.value = details;
-    },
-});
+    { immediate: true },
+);
+
+const canSave = computed(
+    () =>
+        db?.value !== undefined &&
+        building.value !== undefined &&
+        draft.value !== null &&
+        isDirty.value &&
+        isValidBuildingCreate(draft.value) &&
+        !isSaving.value,
+);
+
+async function save() {
+    const submittedDraft = draft.value;
+    const database = db?.value;
+    if (!canSave.value || !submittedDraft || !database) return;
+
+    const details = toBuildingDetails(submittedDraft);
+    const changes = patch.value;
+    isSaving.value = true;
+    saveError.value = '';
+
+    try {
+        const result = await saveBuildingLocally(database, props.id, changes);
+        if (!open) return;
+        if (result.status !== 'saved') {
+            saveError.value = t(`buildings.errors.${result.status}`);
+            return;
+        }
+
+        if (draft.value) {
+            const remainingEdits = getBuildingChanges(details, toBuildingDetails(draft.value));
+            baseline.value = result.details;
+            draft.value = { ...result.details, ...remainingEdits };
+        }
+        $q.notify({ type: 'positive', message: t('buildings.savedLocally') });
+    } catch {
+        if (open) saveError.value = t('buildings.errors.saveFailed');
+    } finally {
+        isSaving.value = false;
+    }
+}
 
 const buildingType = ref('');
 const intendedUse = ref('');

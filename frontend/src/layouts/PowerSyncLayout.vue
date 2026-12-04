@@ -82,15 +82,20 @@
 </template>
 
 <script setup lang="ts">
+import { useQuasar } from 'quasar';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { usePowerSyncSessionAndProvide } from 'src/composables/usePowerSyncSession';
 
 const { t } = useI18n();
+const $q = useQuasar();
 const route = useRoute();
 const router = useRouter();
 const { hasDatabase, startupFailed } = usePowerSyncSessionAndProvide({
+    onUploadRejected(messageKey) {
+        $q.notify({ type: 'negative', message: t(messageKey) });
+    },
     onSessionEnd(nextOwnerId) {
         if (nextOwnerId === null) {
             void router.replace('/login');

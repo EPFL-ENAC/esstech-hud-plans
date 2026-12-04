@@ -42,13 +42,7 @@ export interface BuildingCreate {
     longitude: number | null;
 }
 
-export type BuildingUpdate = {
-    name?: string;
-    address?: string | null;
-} & (
-    | { latitude?: never; longitude?: never }
-    | { latitude: number | null; longitude: number | null }
-);
+export type BuildingUpdate = Partial<BuildingCreate>;
 
 export type BuildingSelection =
     | { buildingId: string }
@@ -238,11 +232,16 @@ export function getBuilding(buildingId: string): Promise<Building> {
     return requestJson(`/buildings/${encodeURIComponent(buildingId)}`);
 }
 
-export function updateBuilding(buildingId: string, payload: BuildingUpdate): Promise<Building> {
+export function updateBuilding(
+    buildingId: string,
+    payload: BuildingUpdate,
+    signal?: AbortSignal,
+): Promise<Building> {
     return requestJson(`/buildings/${encodeURIComponent(buildingId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: signal ?? null,
     });
 }
 

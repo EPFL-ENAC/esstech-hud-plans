@@ -285,6 +285,7 @@ export default {
         dataTitle: '{name} – Información del edificio',
         localization: 'Ubicación',
         saved: 'Datos del edificio guardados.',
+        savedLocally: 'Datos del edificio guardados en este dispositivo.',
         savedNavigationFailed:
             'El edificio se ha guardado, pero no se pudo abrir la página. Usa «Ver el edificio» para continuar.',
         classification: 'Clasificación',

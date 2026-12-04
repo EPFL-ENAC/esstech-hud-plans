@@ -291,6 +291,7 @@ export default {
         dataTitle: '{name} – Informations sur le bâtiment',
         localization: 'Localisation',
         saved: 'Informations du bâtiment enregistrées.',
+        savedLocally: 'Informations du bâtiment enregistrées sur cet appareil.',
         savedNavigationFailed:
             'Le bâtiment a été enregistré, mais la page n’a pas pu être ouverte. Utilisez « Voir le bâtiment » pour continuer.',
         classification: 'Classification',

@@ -276,6 +276,7 @@ export default {
         dataTitle: '{name} – Building Information',
         localization: 'Localization',
         saved: 'Building details saved.',
+        savedLocally: 'Building details saved on this device.',
         savedNavigationFailed:
             'The building was saved, but the page could not be opened. Use View building to continue.',
         classification: 'Classification',

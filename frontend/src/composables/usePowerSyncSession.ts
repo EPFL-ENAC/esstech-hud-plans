@@ -6,9 +6,13 @@ import { Connector, openPowerSync } from 'src/lib/powersync';
 
 interface PowerSyncSessionOptions {
     onSessionEnd: (nextOwnerId: string | null) => void;
+    onUploadRejected: (messageKey: string) => void;
 }
 
-export function usePowerSyncSessionAndProvide({ onSessionEnd }: PowerSyncSessionOptions) {
+export function usePowerSyncSessionAndProvide({
+    onSessionEnd,
+    onUploadRejected,
+}: PowerSyncSessionOptions) {
     const lifetime = new AbortController();
     const hasDatabase = ref(false);
     const startupFailed = ref(false);
@@ -47,7 +51,7 @@ export function usePowerSyncSessionAndProvide({ onSessionEnd }: PowerSyncSession
         }
         if (!db) return;
 
-        const connector = new Connector(ownerId, lifetime.signal);
+        const connector = new Connector(ownerId, lifetime.signal, onUploadRejected);
         void db.connect(connector).catch(() => {
             if (!lifetime.signal.aborted) startupFailed.value = true;
         });
