@@ -1,6 +1,9 @@
 <template>
     <q-page class="bg-white text-dark q-px-md q-pb-xl" style="padding-top: 64px">
-        <page-header :title="t('buildings.dataTitle', { name: buildingName })" />
+        <page-header
+            :title="t('buildings.dataTitle', { name: buildingName })"
+            :back-fallback="{ name: 'app-library' }"
+        />
 
         <PowerSyncQueryState
             :is-loading="isLoading"

@@ -9,7 +9,7 @@
                 color="primary"
                 icon="arrow_back"
                 :label="t('common.back')"
-                @click="router.back()"
+                @click="goBack"
             />
             <q-toolbar-title class="page-header-title text-weight-bold">
                 <slot name="title">{{ title }}</slot>
@@ -20,15 +20,16 @@
 </template>
 
 <script setup lang="ts">
-import { useRouter } from 'vue-router';
+import { useRouter, type RouteLocationRaw } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
 
-withDefaults(
+const props = withDefaults(
     defineProps<{
         title?: string;
         back?: boolean;
+        backFallback?: RouteLocationRaw | null;
     }>(),
     {
         title: '',
@@ -37,6 +38,15 @@ withDefaults(
 );
 
 const router = useRouter();
+
+function goBack() {
+    if (props.backFallback && typeof router.options.history.state.back !== 'string') {
+        void router.replace(props.backFallback);
+        return;
+    }
+
+    router.back();
+}
 </script>
 
 <style scoped>

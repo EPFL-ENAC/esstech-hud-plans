@@ -84,14 +84,16 @@ export type ReconstructionStatus =
     | 'cancelled'
     | 'crashed';
 
+export const ACTIVE_RECONSTRUCTION_STATUSES = [
+    'waiting_for_upload',
+    'preparing',
+    'scheduled',
+    'running',
+    'cancelling',
+] as const satisfies readonly ReconstructionStatus[];
+
 export function isReconstructionProcessing(status: ReconstructionStatus | undefined): boolean {
-    return (
-        status === 'waiting_for_upload' ||
-        status === 'preparing' ||
-        status === 'scheduled' ||
-        status === 'running' ||
-        status === 'cancelling'
-    );
+    return ACTIVE_RECONSTRUCTION_STATUSES.some((activeStatus) => activeStatus === status);
 }
 
 export interface ReconstructionSummary {

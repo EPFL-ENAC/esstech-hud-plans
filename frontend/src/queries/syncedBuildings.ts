@@ -1,11 +1,18 @@
 import { useQuery } from '@powersync/vue';
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import type { Building, BuildingListItem, ReconstructionStatus } from 'src/lib/buildings';
+import {
+    ACTIVE_RECONSTRUCTION_STATUSES,
+    type Building,
+    type BuildingListItem,
+    type ReconstructionStatus,
+    type ReconstructionStatusFilter,
+} from 'src/lib/buildings';
 
 interface BuildingsQuery {
     searchTerm: string;
     limit: number;
     offset: number;
+    reconstructionStatus: ReconstructionStatusFilter | null;
 }
 
 type BuildingPageRow = { total: number } & (
@@ -22,8 +29,18 @@ type BuildingPageRow = { total: number } & (
 const BUILDINGS_PAGE_SQL = `
     WITH matches AS (
         SELECT id, user_id, name, address, latitude, longitude, created_at, updated_at
-        FROM buildings
-        WHERE deleted_at IS NULL AND instr(search_name, ?) > 0
+        FROM buildings AS b
+        WHERE b.deleted_at IS NULL AND instr(b.search_name, ?) > 0
+          AND (
+              ? IS NULL
+              OR EXISTS (
+                  SELECT 1
+                  FROM reconstructions AS attempt
+                  WHERE attempt.building_id = b.id
+                    AND attempt.deleted_at IS NULL
+                    AND attempt.status IN (${ACTIVE_RECONSTRUCTION_STATUSES.map(() => '?').join(', ')})
+              ) = (? = 'processing')
+          )
     ), page AS (
         SELECT *
         FROM matches
@@ -48,8 +65,15 @@ const BUILDINGS_PAGE_SQL = `
 
 export function useSyncedBuildings(options: MaybeRefOrGetter<BuildingsQuery>) {
     const parameters = computed(() => {
-        const { searchTerm, limit, offset } = toValue(options);
-        return [searchTerm, limit, offset];
+        const { searchTerm, reconstructionStatus, limit, offset } = toValue(options);
+        return [
+            searchTerm,
+            reconstructionStatus,
+            ...ACTIVE_RECONSTRUCTION_STATUSES,
+            reconstructionStatus,
+            limit,
+            offset,
+        ];
     });
 
     const { data, isLoading, error } = useQuery<BuildingPageRow>(BUILDINGS_PAGE_SQL, parameters, {

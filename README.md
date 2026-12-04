@@ -54,7 +54,8 @@ Alembic so it can grant read access and add the buildings and reconstructions
 tables to the publication. It then recreates PowerSync to load the sync config.
 The Quasar dev server forwards `/powersync` to the loopback-only PowerSync port
 8081, and PowerSync reads the public signing key from the host-run API. Open
-`/#/app` for the PowerSync Library or `/#/app/status` for sync diagnostics.
+`/#/app` for PowerSync Home, `/#/app/library` for the Library, or
+`/#/app/status` for sync diagnostics.
 
 In another shell, start the local workflow deployment process:
 

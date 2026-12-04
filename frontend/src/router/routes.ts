@@ -161,6 +161,12 @@ const routes: RouteRecordRaw[] = [
         children: [
             {
                 path: '',
+                name: 'app-home',
+                component: () => import('pages/PowerSyncHomePage.vue'),
+                meta: { appTab: 'app-home' },
+            },
+            {
+                path: 'library',
                 name: 'app-library',
                 component: powerSyncLibrary,
                 meta: { appTab: 'app-library' },
@@ -211,13 +217,6 @@ const routes: RouteRecordRaw[] = [
                 components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
                 props: { detail: { titleKey: 'plans.threeDimensional', back: true } },
                 meta: { appTab: 'app-library', drawer: true },
-            },
-            {
-                path: 'home',
-                name: 'app-home',
-                component: powerSyncPlaceholder,
-                props: { titleKey: 'navigation.home' },
-                meta: { appTab: 'app-home' },
             },
             {
                 path: 'capture',

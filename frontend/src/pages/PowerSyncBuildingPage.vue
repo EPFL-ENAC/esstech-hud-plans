@@ -1,6 +1,6 @@
 <template>
     <q-page class="bg-white text-dark q-pb-xl" style="padding-top: 64px">
-        <page-header :title="title" />
+        <page-header :title="title" :back-fallback="{ name: 'app-library' }" />
 
         <PowerSyncQueryState
             class="building-query"

@@ -5,8 +5,8 @@
                 {{ t('powerSync.startupFailed') }}
             </q-banner>
             <router-view v-if="hasDatabase" v-slot="{ Component }">
-                <keep-alive include="PowerSyncLibraryPage">
-                    <component :is="Component" />
+                <keep-alive :include="['PowerSyncHomePage', 'PowerSyncLibraryPage']">
+                    <component :is="showHomeBehindDrawer ? PowerSyncHomePage : Component" />
                 </keep-alive>
             </router-view>
         </q-page-container>
@@ -87,6 +87,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { usePowerSyncSessionAndProvide } from 'src/composables/usePowerSyncSession';
+import PowerSyncHomePage from 'src/pages/PowerSyncHomePage.vue';
 
 const { t } = useI18n();
 const $q = useQuasar();
@@ -113,7 +114,14 @@ const tabs = [
     { name: 'app-library', icon: 'list', label: 'navigation.library' },
     { name: 'app-more', icon: 'more_horiz', label: 'navigation.more' },
 ] as const;
-const activeTab = computed(() => tabs.find((tab) => tab.name === route.meta.appTab)?.name);
+const drawerBackground = ref<'app-home' | 'app-library'>('app-library');
+const showHomeBehindDrawer = computed(
+    () => route.meta.drawer === true && drawerBackground.value === 'app-home',
+);
+const activeTab = computed(() => {
+    const name = route.meta.drawer === true ? drawerBackground.value : route.meta.appTab;
+    return tabs.find((tab) => tab.name === name)?.name;
+});
 const detailOpen = ref(false);
 let lastNavigationAt = 0;
 
@@ -122,6 +130,9 @@ watch(
     () => {
         lastNavigationAt = Date.now();
         detailOpen.value = route.meta.drawer === true;
+        if (!detailOpen.value) {
+            drawerBackground.value = route.name === 'app-home' ? 'app-home' : 'app-library';
+        }
     },
     { immediate: true, flush: 'sync' },
 );
@@ -136,7 +147,7 @@ function onDetailChanged(opened: boolean) {
     if (Date.now() - lastNavigationAt < 300) return;
 
     if (route.meta.drawer === true) {
-        void router.replace({ name: 'app-library' });
+        void router.replace({ name: drawerBackground.value });
     }
 }
 </script>

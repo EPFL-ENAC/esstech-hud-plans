@@ -1,5 +1,5 @@
 <template>
-    <section :aria-label="t('navigation.library')">
+    <section :aria-label="label ?? t('navigation.library')">
         <PowerSyncQueryState
             class="buildings-query"
             :is-loading="isLoading"
@@ -31,13 +31,15 @@
                 />
             </q-list>
             <p v-else class="q-px-md text-grey-7" role="status">
-                {{ t(searchTerm ? 'buildings.list.noMatches' : 'buildings.list.empty') }}
+                {{ resolvedEmptyMessage }}
             </p>
         </PowerSyncQueryState>
 
         <nav
             v-if="total > 0"
-            :aria-label="t('buildings.list.pagination')"
+            :aria-label="
+                label ? t('home.pagination', { section: label }) : t('buildings.list.pagination')
+            "
             class="row justify-center q-pa-md"
         >
             <q-pagination
@@ -60,14 +62,25 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import BuildingListRow from 'src/components/BuildingListRow.vue';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
+import type { ReconstructionStatusFilter } from 'src/lib/buildings';
 import { useSyncedBuildings } from 'src/queries/syncedBuildings';
 
-const props = defineProps<{ search: string | null }>();
+const props = defineProps<{
+    search?: string | null;
+    reconstructionStatus?: ReconstructionStatusFilter;
+    label?: string;
+    emptyMessage?: string;
+}>();
 const { t } = useI18n();
 const syncStatus = useStatus();
 const page = ref(1);
 const pageSize = 20;
 const searchTerm = computed(() => props.search?.trim().toLowerCase() ?? '');
+const resolvedEmptyMessage = computed(
+    () =>
+        props.emptyMessage ??
+        t(searchTerm.value ? 'buildings.list.noMatches' : 'buildings.list.empty'),
+);
 const {
     buildings,
     total,
@@ -75,6 +88,7 @@ const {
     error: queryError,
 } = useSyncedBuildings(() => ({
     searchTerm: searchTerm.value,
+    reconstructionStatus: props.reconstructionStatus ?? null,
     limit: pageSize,
     offset: (page.value - 1) * pageSize,
 }));
@@ -86,7 +100,7 @@ const error = computed(
     () => queryError.value ?? (isQueryLoading.value ? syncStatus.value.downloadError : undefined),
 );
 watch(
-    searchTerm,
+    [searchTerm, () => props.reconstructionStatus],
     () => {
         page.value = 1;
     },

@@ -68,6 +68,9 @@ export default {
         quickActions: 'Actions rapides',
         inProgress: 'En cours',
         recent: 'Récent',
+        noInProgress: 'Aucune reconstruction en cours.',
+        noRecent: 'Aucun bâtiment récent à afficher.',
+        pagination: 'Pagination de la section {section}',
     },
     more: {
         languageSettings: 'Paramètres de langue',
