@@ -228,8 +228,13 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'more',
                 name: 'app-more',
-                component: powerSyncPlaceholder,
-                props: { titleKey: 'navigation.more' },
+                component: () => import('pages/PowerSyncMorePage.vue'),
+                meta: { appTab: 'app-more' },
+            },
+            {
+                path: 'uploads',
+                name: 'app-uploads',
+                component: () => import('pages/PowerSyncUploadsPage.vue'),
                 meta: { appTab: 'app-more' },
             },
             {

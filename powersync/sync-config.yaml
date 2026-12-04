@@ -20,3 +20,12 @@ streams:
             FROM buildings
             WHERE user_id = auth.user_id() AND deleted_at IS NULL
           )
+
+  owned_uploads:
+    auto_subscribe: true
+    queries:
+      - |
+        SELECT id, user_id, name, description, filename, size_bytes,
+               uploaded_bytes, status, created_at, uploaded_at
+        FROM user_uploads
+        WHERE user_id = auth.user_id() AND deleted_at IS NULL

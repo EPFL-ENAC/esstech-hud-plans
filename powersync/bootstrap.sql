@@ -28,13 +28,13 @@ SELECT format(
 )
 FROM pg_tables
 WHERE schemaname = 'public'
-  AND tablename IN ('buildings', 'reconstructions')
+  AND tablename IN ('buildings', 'reconstructions', 'user_uploads')
 \gexec
 
 SELECT format('ALTER PUBLICATION powersync ADD TABLE public.%I', source.tablename)
 FROM pg_tables AS source
 WHERE source.schemaname = 'public'
-  AND source.tablename IN ('buildings', 'reconstructions')
+  AND source.tablename IN ('buildings', 'reconstructions', 'user_uploads')
   AND NOT EXISTS (
     SELECT 1
     FROM pg_publication_tables AS published

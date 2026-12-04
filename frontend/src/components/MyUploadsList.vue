@@ -10,7 +10,7 @@
         >
             <template #pending>
                 <q-list separator class="uploads-list">
-                    <q-item v-for="index in 3" :key="index" aria-hidden="true">
+                    <q-item v-for="index in 3" :key="index" class="q-py-md" aria-hidden="true">
                         <q-item-section avatar>
                             <q-skeleton type="QAvatar" />
                         </q-item-section>
@@ -29,59 +29,17 @@
             </template>
             <template #success>
                 <q-list v-if="uploads.length" separator class="uploads-list" role="list">
-                    <q-item
+                    <upload-list-row
                         v-for="upload in uploads"
                         :key="upload.id"
-                        role="listitem"
+                        :upload="upload"
                         :clickable="canActivate(upload)"
                         @click="activateUpload(upload)"
                     >
-                        <q-item-section avatar top>
-                            <q-icon name="movie" color="primary" size="32px" aria-hidden="true" />
-                        </q-item-section>
-                        <q-item-section>
-                            <q-item-label class="upload-text text-subtitle1 text-weight-medium">
-                                {{ upload.filename }}
-                            </q-item-label>
-                            <q-item-label
-                                v-if="upload.name.trim() && upload.name !== 'TODO'"
-                                class="upload-text"
-                            >
-                                {{ upload.name }}
-                            </q-item-label>
-                            <q-item-label v-if="upload.description.trim()" class="upload-text">
-                                {{ upload.description }}
-                            </q-item-label>
-                            <q-item-label caption class="upload-metadata">
-                                <span>{{ formatFileSize(upload.size_bytes, locale) }}</span>
-                                <span>{{
-                                    t('uploads.created', {
-                                        date: formatDate(upload.created_at),
-                                    })
-                                }}</span>
-                                <span v-if="upload.uploaded_at">
-                                    {{
-                                        t('uploads.uploaded', {
-                                            date: formatDate(upload.uploaded_at),
-                                        })
-                                    }}
-                                </span>
-                            </q-item-label>
-                        </q-item-section>
-                        <q-item-section side top>
-                            <q-chip
-                                dense
-                                outline
-                                :color="statusColors[upload.status]"
-                                class="q-ma-none"
-                            >
-                                {{ uploadStatusLabel(upload) }}
-                            </q-chip>
-                            <div v-if="$slots.action" class="q-mt-sm">
-                                <slot name="action" :upload="upload" />
-                            </div>
-                        </q-item-section>
-                    </q-item>
+                        <template v-if="$slots.action" #action>
+                            <slot name="action" :upload="upload" />
+                        </template>
+                    </upload-list-row>
                 </q-list>
                 <p v-else class="q-px-md text-grey-7" role="status">
                     {{ offset > 0 ? t('uploads.emptyPage') : t('uploads.empty') }}
@@ -105,8 +63,8 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import QueryStateSwitcher from 'src/components/QueryStateSwitcher.vue';
 import ListPaginator from 'src/components/ListPaginator.vue';
-import type { UploadStatus, UserUpload } from 'src/lib/uploads';
-import { formatFileSize } from 'src/lib/utils/formatFileSize';
+import UploadListRow from 'src/components/UploadListRow.vue';
+import type { UserUpload } from 'src/lib/uploads';
 import { MY_UPLOADS_PAGE_SIZE, useMyUploadsQuery } from 'src/queries/uploads';
 
 defineSlots<{
@@ -116,37 +74,11 @@ defineSlots<{
 const props = defineProps<{
     activate?: (upload: UserUpload) => void;
 }>();
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const offset = ref(0);
 const query = useMyUploadsQuery(offset);
 const { data, state, refetch, isForegroundLoading: isLoading } = query;
 const uploads = computed(() => data.value?.items ?? []);
-const statusColors: Record<UploadStatus, string> = {
-    pending: 'grey-7',
-    uploaded: 'positive',
-    failed: 'negative',
-};
-const percentFormatter = computed(
-    () =>
-        new Intl.NumberFormat(locale.value, {
-            style: 'percent',
-            maximumFractionDigits: 0,
-        }),
-);
-const dateFormatter = computed(
-    () =>
-        new Intl.DateTimeFormat(locale.value, {
-            year: 'numeric',
-            month: 'short',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-        }),
-);
-
-function formatDate(value: string): string {
-    return dateFormatter.value.format(new Date(value));
-}
 
 function canActivate(upload: UserUpload): boolean {
     return props.activate !== undefined && upload.status !== 'failed';
@@ -154,18 +86,6 @@ function canActivate(upload: UserUpload): boolean {
 
 function activateUpload(upload: UserUpload): void {
     if (canActivate(upload)) props.activate?.(upload);
-}
-
-function uploadStatusLabel(upload: UserUpload): string {
-    if (upload.status !== 'pending') {
-        return t(`uploads.status.${upload.status}`);
-    }
-
-    const ratio =
-        upload.size_bytes > 0
-            ? Math.min(1, Math.max(0, upload.uploaded_bytes / upload.size_bytes))
-            : 0;
-    return percentFormatter.value.format(ratio);
 }
 
 defineExpose({ refetch, isLoading });
@@ -179,19 +99,5 @@ defineExpose({ refetch, isLoading });
 .uploads-list {
     border-top: 1px solid rgba(0, 0, 0, 0.12);
     border-bottom: 1px solid rgba(0, 0, 0, 0.12);
-}
-
-.uploads-list .q-item {
-    padding-block: 1rem;
-}
-
-.upload-text {
-    overflow-wrap: anywhere;
-}
-
-.upload-metadata {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
 }
 </style>

@@ -49,6 +49,17 @@ const schema = new Schema({
         },
         { indexes: { latest_by_building: ['building_id', '-created_at'] } },
     ),
+    user_uploads: new Table({
+        user_id: column.text,
+        name: column.text,
+        description: column.text,
+        filename: column.text,
+        size_bytes: column.integer,
+        uploaded_bytes: column.integer,
+        status: column.text,
+        created_at: column.text,
+        uploaded_at: column.text,
+    }),
 });
 
 const uploadHandlers: UploadHandlers = new Map([

@@ -50,12 +50,12 @@ Database schema changes are managed explicitly with Alembic. Use
 `make run-db` starts Prefect and PowerSync. A one-shot container waits for
 PostgreSQL, then creates the replication role, storage role, bucket schema, and
 publication in the HUD database. `make db-upgrade` reruns this bootstrap after
-Alembic so it can grant read access and add the buildings and reconstructions
-tables to the publication. It then recreates PowerSync to load the sync config.
+Alembic so it can grant read access and add the buildings, reconstructions, and
+uploads tables to the publication. It then recreates PowerSync to load the sync config.
 The Quasar dev server forwards `/powersync` to the loopback-only PowerSync port
 8081, and PowerSync reads the public signing key from the host-run API. Open
-`/#/app` for PowerSync Home, `/#/app/library` for the Library, or
-`/#/app/status` for sync diagnostics.
+`/#/app` for PowerSync Home, `/#/app/library` for the Library, `/#/app/uploads`
+for Uploads, or `/#/app/status` for sync diagnostics.
 
 In another shell, start the local workflow deployment process:
 
