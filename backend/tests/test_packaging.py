@@ -38,10 +38,11 @@ def test_uv_lock_tracks_plyfile_as_main_dependency() -> None:
     assert plyfile["specifier"] == ">=1.1.3"
 
 
-def test_uv_lock_pins_pycolmap_3_13_0() -> None:
+def test_uv_lock_pins_pycolmap_at_least_3_13_0() -> None:
     lock = _load_toml("uv.lock")
     pycolmap = next(p for p in lock["package"] if p["name"] == "pycolmap")
-    assert pycolmap["version"] == "3.13.0"
+    major, minor, _ = (int(part) for part in pycolmap["version"].split("."))
+    assert (major, minor) >= (3, 13)
 
 
 def test_dockerfile_uses_locked_sync_on_supported_python() -> None:

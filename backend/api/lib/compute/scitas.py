@@ -88,7 +88,9 @@ def _get_ssh_client() -> paramiko.SSHClient:
 
         _ssh_client = paramiko.SSHClient()
         _ssh_client.load_system_host_keys()
-        _ssh_client.set_missing_host_key_policy(paramiko.WarningPolicy())
+        _ssh_client.set_missing_host_key_policy(
+            paramiko.WarningPolicy()
+        )  # Must keep the warning policy for first time connection
 
         key_path = os.path.expanduser(config.SCITAS_SSH_KEY_PATH)
         connect_kwargs: dict = {

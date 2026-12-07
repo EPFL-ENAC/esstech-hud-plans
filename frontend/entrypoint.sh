@@ -12,7 +12,8 @@ for envrow in $(printenv); do
   case "${key}" in
     "API_URL" | "API_PATH" | "KEYCLOAK_ENDPOINT" | "KEYCLOAK_REALM" | "KEYCLOAK_CLIENT_ID" | "SENTRY_ENVIRONMENT" | "SENTRY_RATE")
       echo -n "${COMMA}" >> "${ENV_PATH}"
-      echo -n "${key}: '${value}'" >> "${ENV_PATH}"
+      escaped_value=$(printf '%s' "${value}" | sed "s/['\\\\]/\\\\&/g")
+      echo -n "${key}: '${escaped_value}'" >> "${ENV_PATH}"
       COMMA=","
       ;;
     *)

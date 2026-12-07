@@ -2278,6 +2278,9 @@ def test_reconstruction_flow_records_milestones_and_artifacts(
     async def fake_sfm(**kwargs):
         return str(tmp_path / "colmap")
 
+    async def fake_geometry(**kwargs):
+        return kwargs["dataset_directory"]
+
     async def fake_train(**kwargs):
         return str(tmp_path / "splat.ply")
 
@@ -2307,6 +2310,11 @@ def test_reconstruction_flow_records_milestones_and_artifacts(
     )
     monkeypatch.setattr(
         splat_workflow,
+        "predict_geometry_maps_task",
+        fake_geometry,
+    )
+    monkeypatch.setattr(
+        splat_workflow,
         "train_with_spirula_task",
         fake_train,
     )
@@ -2332,7 +2340,7 @@ def test_reconstruction_flow_records_milestones_and_artifacts(
     )
 
     assert result == str(tmp_path / "splat.ply")
-    assert [progress for progress, _ in updates] == [0.25, 0.4, 0.7, 0.92, 0.95]
+    assert [progress for progress, _ in updates] == [0.25, 0.4, 0.65, 0.7, 0.92, 0.95]
     first_artifacts = updates[0][1]
     assert first_artifacts is not None
     if use_frame_picker:

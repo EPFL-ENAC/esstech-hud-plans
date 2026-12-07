@@ -1,5 +1,5 @@
 import { defineBoot } from '#q-app/wrappers';
-import { Lang } from 'quasar';
+import { Lang, type QuasarLanguage } from 'quasar';
 import enUS from 'quasar/lang/en-US';
 import fr from 'quasar/lang/fr';
 import es from 'quasar/lang/es';
@@ -26,14 +26,16 @@ declare module 'vue-i18n' {
 export default defineBoot(({ app }) => {
     app.use(i18n);
 
-    const quasarLanguages = { en: enUS, fr, es };
+    const quasarLanguages: Record<string, QuasarLanguage> = { en: enUS, fr, es };
 
     i18n.global.locale.value = loadSavedLocale() ?? detectBrowserLocale();
 
     watch(
         i18n.global.locale,
         (locale) => {
-            Lang.set(quasarLanguages[locale]);
+            Lang.set(
+                (quasarLanguages[locale] ?? enUS) as unknown as Parameters<typeof Lang.set>[0],
+            );
             document.documentElement.lang = locale;
         },
         { immediate: true },
