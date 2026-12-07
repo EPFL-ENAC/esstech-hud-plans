@@ -102,19 +102,22 @@ async def update_upload(
 ) -> UserUploads:
     try:
         return await uploads.update(upload, payload)
+    except UploadNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except (OSError, SQLAlchemyError) as exc:
         raise _database_unavailable(exc) from exc
 
 
 @router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_upload(
-    upload: Annotated[UserUploads, Depends(get_current_upload)],
+    upload_id: UUID,
+    current_user: Annotated[User, Depends(require_user)],
     uploads: Annotated[UserUploadsService, Depends(get_uploads_service)],
 ) -> None:
-    """Delete the metadata row without touching files."""
+    """Soft-delete upload metadata and retain the source file."""
 
     try:
-        await uploads.delete(upload.id)
+        await uploads.soft_delete(upload_id, user_id=current_user.id)
     except UploadNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
     except UploadConflictError as exc:

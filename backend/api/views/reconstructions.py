@@ -33,6 +33,8 @@ from api.models.reconstruction import (
     ReconstructionRead,
     ReconstructionStatus,
 )
+from api.models.user import User
+from api.services.auth import require_user
 from api.services.idempotency import IdempotencyInProgressError, IdempotencyService
 from api.services.reconstructions import (
     ReconstructionConflictError,
@@ -267,6 +269,8 @@ async def create_reconstruction_from_upload(
         ) from exc
     except ReconstructionInputNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except ReconstructionNotFoundError as exc:
+        raise HTTPException(404, "Reconstruction not found") from exc
     except ReconstructionConflictError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ReconstructionCreationError as exc:
@@ -313,22 +317,27 @@ async def get_reconstruction(
 @router.delete(
     "/{reconstruction_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete a reconstruction and its workflow data",
+    summary="Soft-delete a reconstruction and remove its workflow files",
     description=(
-        "Cancels the Prefect workflow if it is running, removes all workflow "
-        "data from disk (video, frames, COLMAP output, splat), and deletes the "
-        "reconstruction row. Prefect flow logs stay in the Prefect database."
+        "Cancels active workflow work and removes the generated workspace. "
+        "The reconstruction row, shared source video, and Prefect logs are retained."
     ),
 )
 async def delete_reconstruction(
-    reconstruction: Annotated[Reconstruction, Depends(get_current_reconstruction)],
+    building_id: UUID,
+    reconstruction_id: UUID,
+    current_user: Annotated[User, Depends(require_user)],
     reconstructions: Annotated[
         ReconstructionService,
         Depends(get_reconstruction_service),
     ],
 ) -> None:
     try:
-        await reconstructions.delete(reconstruction.id)
+        await reconstructions.soft_delete(
+            reconstruction_id,
+            building_id=building_id,
+            user_id=current_user.id,
+        )
     except ReconstructionNotFoundError as exc:
         raise HTTPException(404, "Reconstruction not found") from exc
     except (OSError, SQLAlchemyError) as exc:
