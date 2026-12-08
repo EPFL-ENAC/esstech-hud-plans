@@ -1,6 +1,6 @@
 import { useQuery } from '@powersync/vue';
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import type { UserUpload } from 'src/lib/uploads';
+import type { UploadStatus, UserUpload } from 'src/lib/uploads';
 
 interface UploadsQuery {
     limit: number;
@@ -43,4 +43,29 @@ export function useSyncedUploads(options: MaybeRefOrGetter<UploadsQuery>) {
     const total = computed(() => data.value[0]?.total ?? 0);
 
     return { uploads, total, isLoading, error };
+}
+
+export type UploadListEntry = Omit<UserUpload, 'user_id' | 'status'> & {
+    status: UploadStatus | 'queued';
+};
+
+const ALL_UPLOADS_SQL = `
+    SELECT
+        COALESCE(remote.id, queued.id) AS id,
+        COALESCE(remote.filename, queued.filename) AS filename,
+        COALESCE(remote.size_bytes, queued.size_bytes) AS size_bytes,
+        COALESCE(remote.created_at, queued.created_at) AS created_at,
+        COALESCE(remote.name, '') AS name,
+        COALESCE(remote.description, '') AS description,
+        COALESCE(remote.uploaded_bytes, 0) AS uploaded_bytes,
+        COALESCE(remote.status, 'queued') AS status,
+        remote.uploaded_at AS uploaded_at
+    FROM scheduled_uploads AS queued
+    FULL OUTER JOIN user_uploads AS remote ON remote.id = queued.id
+`;
+
+export function useAllUploads() {
+    const { data: uploads, isLoading, error } = useQuery<UploadListEntry>(ALL_UPLOADS_SQL);
+
+    return { uploads, isLoading, error };
 }

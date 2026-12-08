@@ -60,6 +60,12 @@ const schema = new Schema({
         created_at: column.text,
         uploaded_at: column.text,
     }),
+    scheduled_uploads: Table.createLocalOnly({
+        file_id: column.text,
+        filename: column.text,
+        size_bytes: column.integer,
+        created_at: column.text,
+    }),
 });
 
 const uploadHandlers: UploadHandlers = new Map([
