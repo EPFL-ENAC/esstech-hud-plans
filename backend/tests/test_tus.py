@@ -772,7 +772,8 @@ def test_pre_finish_marks_uploaded_before_acknowledging(
     assert not staging.exists()
     assert not staging.with_name(staging.name + ".info").exists()
     assert tus_hook_api.post("/tus/hooks", json=completion).status_code == 200
-    assert tus_hook_api.post("/tus/hooks", json=creation).status_code == 200
+    replay = tus_hook_api.post("/tus/hooks", json=creation)
+    assert replay.json()["HTTPResponse"]["StatusCode"] == 409
     assert _read_hook_upload(tus_hook_api) == uploaded
 
 
@@ -860,7 +861,7 @@ def test_creation_rejects_invalid_sizes_offsets_and_concatenation(
     assert _read_hook_upload(tus_hook_api) is None
 
 
-def test_creation_requires_proxy_generated_id(tus_hook_api: TestClient) -> None:
+def test_creation_requires_upload_id(tus_hook_api: TestClient) -> None:
     payload = _hook_payload()
     del payload["Event"]["HTTPRequest"]["Header"][TUS_UPLOAD_ID_HEADER]
     response = tus_hook_api.post("/tus/hooks", json=payload)
@@ -869,13 +870,15 @@ def test_creation_requires_proxy_generated_id(tus_hook_api: TestClient) -> None:
     assert _read_hook_upload(tus_hook_api) is None
 
 
-def test_creation_rejects_conflicting_registration(
+@pytest.mark.parametrize("size", [11, 12])
+def test_creation_rejects_existing_registration(
     monkeypatch: pytest.MonkeyPatch,
     tus_hook_api: TestClient,
+    size: int,
 ) -> None:
     monkeypatch.setattr(tus_views, "authenticate_user", _accept_any_token([]))
     assert tus_hook_api.post("/tus/hooks", json=_hook_payload()).status_code == 200
-    response = tus_hook_api.post("/tus/hooks", json=_hook_payload(size=12))
+    response = tus_hook_api.post("/tus/hooks", json=_hook_payload(size=size))
     assert response.status_code == 200
     assert response.json()["HTTPResponse"]["StatusCode"] == 409
     upload = _read_hook_upload(tus_hook_api)

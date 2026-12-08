@@ -58,6 +58,7 @@ class UserUploadsService:
         size_bytes: int,
         file_path: str,
         upload_id: UUID | None = None,
+        reuse_existing: bool = True,
     ) -> UserUploads:
         upload = UserUploads(
             id=upload_id or uuid4(),
@@ -70,27 +71,30 @@ class UserUploadsService:
         if upload_id is not None:
             existing = await self._session.get(UserUploads, upload_id)
             if existing is not None:
-                return self._reuse_upload(existing, upload)
+                return self._resolve_existing_upload(existing, upload, reuse_existing)
 
         self._session.add(upload)
         try:
             await self._commit_and_refresh(upload)
         except IntegrityError:
             # The commit helper rolled back. Another delivery may have inserted
-            # the same ID after our initial lookup; only reuse a matching row.
+            # the same ID after our initial lookup.
             if upload_id is None:
                 raise
             existing = await self._session.get(UserUploads, upload_id)
             if existing is None:
                 raise
-            return self._reuse_upload(existing, upload)
+            return self._resolve_existing_upload(existing, upload, reuse_existing)
         return upload
 
-    def _reuse_upload(
+    def _resolve_existing_upload(
         self,
         existing: UserUploads,
         candidate: UserUploads,
+        reuse_existing: bool,
     ) -> UserUploads:
+        if not reuse_existing:
+            raise UploadConflictError("Upload ID is already registered")
         for field_name in ("user_id", "filename", "size_bytes"):
             if getattr(existing, field_name) != getattr(candidate, field_name):
                 raise UploadConflictError(

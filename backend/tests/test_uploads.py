@@ -864,9 +864,11 @@ def test_upload_registration_rejects_conflicting_ids(
     asyncio.run(run())
 
 
-def test_upload_registration_recovers_from_duplicate_insert(
+@pytest.mark.parametrize("reuse_existing", [True, False])
+def test_upload_registration_handles_duplicate_insert(
     database: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
+    reuse_existing: bool,
 ) -> None:
     async def run() -> None:
         async with uploads_service(database) as (uploads, session):
@@ -891,8 +893,12 @@ def test_upload_registration_recovers_from_duplicate_insert(
                 return await original_get(*args, **kwargs)
 
             monkeypatch.setattr(session, "get", miss_initial_lookup)
-            repeated = await uploads.create(**values)
-            assert repeated.id == values["upload_id"]
+            if reuse_existing:
+                repeated = await uploads.create(**values, reuse_existing=True)
+                assert repeated.id == values["upload_id"]
+            else:
+                with pytest.raises(UploadConflictError):
+                    await uploads.create(**values, reuse_existing=False)
             assert calls == 2
             assert len((await uploads.list(user_id=USER_ID)).items) == 1
 

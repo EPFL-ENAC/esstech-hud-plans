@@ -68,6 +68,7 @@ async def handle_pre_create(
         HTTPAuthorizationCredentials(scheme="Bearer", credentials=event.bearer_token),
     )
     user = await UserService(session).sync_authenticated_user(identity)
+    # tusd would truncate staged bytes if it created the same ID again.
     upload = await UserUploadsService(session).create(
         upload_id=event.upload_id,
         user_id=user.id,
@@ -75,6 +76,7 @@ async def handle_pre_create(
         filename=event.filename,
         size_bytes=event.size_bytes,
         file_path=tus_file_path(event.upload_id),
+        reuse_existing=False,
     )
     return {"ChangeFileInfo": {"ID": upload.id.hex}}
 

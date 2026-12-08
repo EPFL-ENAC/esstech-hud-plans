@@ -13,7 +13,6 @@ import base64
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated
-from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -273,10 +272,15 @@ async def proxy_options(request: Request) -> Response:
 @router.post("/files", dependencies=[Depends(require_user)])
 @router.post("/files/", dependencies=[Depends(require_user)])
 async def proxy_create(request: Request) -> Response:
+    ids = request.headers.getlist(TUS_UPLOAD_ID_HEADER)
+    if len(ids) != 1:
+        raise HTTPException(400, "Expected exactly one X-HUD-Upload-ID")
+
+    upload_id = parse_upload_id(ids[0])
     return await _forward(
         request,
         "/files/",
-        extra_headers={TUS_UPLOAD_ID_HEADER: uuid4().hex},
+        extra_headers={TUS_UPLOAD_ID_HEADER: upload_id.hex},
     )
 
 

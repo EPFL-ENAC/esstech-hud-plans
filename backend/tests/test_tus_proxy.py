@@ -31,6 +31,7 @@ from api.views import tus_proxy
 UPSTREAM_BASE = "http://tusd:8080"
 USER_ID = UUID(int=1)
 OTHER_USER_ID = UUID(int=2)
+CREATE_UPLOAD_ID = UUID("aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa")
 
 
 @pytest.fixture(autouse=True)
@@ -152,7 +153,7 @@ def test_create_forwards_headers_and_rewrites_location(
             ("POST", "/files/"): _upstream_response(
                 201,
                 headers={
-                    "Location": f"{UPSTREAM_BASE}/files/{'a' * 32}",
+                    "Location": f"{UPSTREAM_BASE}/files/{CREATE_UPLOAD_ID.hex}",
                     "Tus-Resumable": "1.0.0",
                     "Connection": "keep-alive",
                     "Server": "tusd",
@@ -169,13 +170,16 @@ def test_create_forwards_headers_and_rewrites_location(
             "Upload-Length": "11",
             "Authorization": "Bearer token",
             "X-Custom": "drop-me",
-            TUS_UPLOAD_ID_HEADER: "client-cannot-pick-this-id",
+            TUS_UPLOAD_ID_HEADER: str(CREATE_UPLOAD_ID),
             TUS_HOOK_SECRET_HEADER: "client-cannot-pick-this-secret",
         },
     )
 
     assert response.status_code == 201
-    assert response.headers["location"] == f"http://testserver/tus/files/{'a' * 32}"
+    assert (
+        response.headers["location"]
+        == f"http://testserver/tus/files/{CREATE_UPLOAD_ID.hex}"
+    )
     assert response.headers["tus-resumable"] == "1.0.0"
     assert "connection" not in response.headers
     assert "server" not in response.headers
@@ -188,9 +192,27 @@ def test_create_forwards_headers_and_rewrites_location(
     assert upstream.headers["authorization"] == "Bearer token"
     assert upstream.headers["host"] == "tusd:8080"
     assert "x-custom" not in upstream.headers
-    assert UUID(upstream.headers[TUS_UPLOAD_ID_HEADER])
+    assert upstream.headers[TUS_UPLOAD_ID_HEADER] == CREATE_UPLOAD_ID.hex
     assert upstream.headers[TUS_HOOK_SECRET_HEADER] == "test-hook-secret"
     assert TUS_HOOK_SECRET_HEADER.lower() not in response.headers
+
+
+@pytest.mark.parametrize(
+    "ids", [[], ["invalid"], [str(CREATE_UPLOAD_ID), CREATE_UPLOAD_ID.hex]]
+)
+def test_create_rejects_missing_malformed_or_duplicate_id(
+    monkeypatch: pytest.MonkeyPatch,
+    tus_client: TestClient,
+    ids: list[str],
+) -> None:
+    received: list[httpx.Request] = []
+    _install_transport(monkeypatch, {}, received)
+    response = tus_client.post(
+        "/tus/files/",
+        headers=[(TUS_UPLOAD_ID_HEADER, upload_id) for upload_id in ids],
+    )
+    assert response.status_code == 400
+    assert received == []
 
 
 def test_create_without_trailing_slash_reaches_tusd(
@@ -204,7 +226,9 @@ def test_create_without_trailing_slash_reaches_tusd(
         received,
     )
 
-    response = tus_client.post("/tus/files", headers={"Tus-Resumable": "1.0.0"})
+    response = tus_client.post(
+        "/tus/files", headers={TUS_UPLOAD_ID_HEADER: CREATE_UPLOAD_ID.hex}
+    )
 
     assert response.status_code == 201
     assert received[0].url.path == "/files/"
@@ -231,7 +255,9 @@ def test_create_with_root_path_rewrites_location_under_prefix(
         keycloak_sub="subject-1", terms_accepted_version=config.TERMS_VERSION
     )
     with TestClient(app) as client:
-        response = client.post("/api/tus/files/", headers={"Tus-Resumable": "1.0.0"})
+        response = client.post(
+            "/api/tus/files/", headers={TUS_UPLOAD_ID_HEADER: str(CREATE_UPLOAD_ID)}
+        )
 
     assert response.status_code == 201
     assert response.headers["location"] == f"http://testserver/api/tus/files/{'b' * 32}"
@@ -468,7 +494,9 @@ def test_proxy_returns_502_when_tusd_is_unreachable(
     )
     monkeypatch.setattr(tus_proxy, "_get_client", lambda: client)
 
-    response = tus_client.post("/tus/files/", headers={"Tus-Resumable": "1.0.0"})
+    response = tus_client.post(
+        "/tus/files/", headers={TUS_UPLOAD_ID_HEADER: str(CREATE_UPLOAD_ID)}
+    )
 
     assert response.status_code == 502
 
@@ -713,7 +741,9 @@ def test_proxy_requires_configured_hook_secret(
     monkeypatch.setattr(config, "TUSD_HOOK_SECRET", "")
     received: list[httpx.Request] = []
     _install_transport(monkeypatch, {}, received)
-    response = tus_client.post("/tus/files/", headers={"Tus-Resumable": "1.0.0"})
+    response = tus_client.post(
+        "/tus/files/", headers={TUS_UPLOAD_ID_HEADER: str(CREATE_UPLOAD_ID)}
+    )
     assert response.status_code == 503
     assert received == []
 
@@ -727,5 +757,8 @@ def test_proxy_closes_upstream_on_invalid_location(
     )
     received: list[httpx.Request] = []
     _install_transport(monkeypatch, {("POST", "/files/"): upstream}, received)
-    assert tus_client.post("/tus/files/").status_code == 502
+    response = tus_client.post(
+        "/tus/files/", headers={TUS_UPLOAD_ID_HEADER: str(CREATE_UPLOAD_ID)}
+    )
+    assert response.status_code == 502
     assert upstream.is_closed

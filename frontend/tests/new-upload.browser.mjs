@@ -133,7 +133,8 @@ try {
                                 },
                             });
                         }
-                        const id = `${String(rows.length + 1).padStart(32, '0')}`;
+                        const id = request.headers()['x-hud-upload-id'];
+                        assert.match(id, /^[0-9a-f-]{36}$/);
                         const filename = Buffer.from(
                             request
                                 .headers()
@@ -160,11 +161,13 @@ try {
                             status: 201,
                             headers: {
                                 ...headers,
-                                Location: `${origin}/new-uploads-smoke-api/tus/files/${id}`,
+                                Location: `${origin}/new-uploads-smoke-api/tus/files/${id.replaceAll('-', '')}`,
                             },
                         });
                     }
-                    const row = rows.find((row) => row.id === path.split('/').pop());
+                    const row = rows.find(
+                        (row) => row.id.replaceAll('-', '') === path.split('/').pop(),
+                    );
                     if (request.method() === 'HEAD') {
                         if (liveApi) {
                             const response = await route.fetch({
@@ -176,7 +179,7 @@ try {
                             });
                             return route.fulfill({ response });
                         }
-                        assert.ok(row);
+                        if (!row) return route.fulfill({ status: 404, headers });
                         return route.fulfill({
                             status: 200,
                             headers: {

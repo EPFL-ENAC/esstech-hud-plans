@@ -158,7 +158,8 @@ const createRecordApi = (state) => async (route) => {
         );
         assert.match(metadata.filename, /^capture-.*\.(webm|mp4)$/);
         assert.match(metadata.filetype, /^video\//);
-        const id = String(state.rows.length + 1).padStart(32, '0');
+        const id = request.headers()['x-hud-upload-id'];
+        assert.match(id, /^[0-9a-f-]{36}$/);
         const size = Number(request.headers()['upload-length']);
         assert.ok(size > 0);
         state.rows.push({
@@ -177,12 +178,23 @@ const createRecordApi = (state) => async (route) => {
             status: 201,
             headers: {
                 ...headers,
-                Location: `${origin}/record-api/tus/files/${id}`,
+                Location: `${origin}/record-api/tus/files/${id.replaceAll('-', '')}`,
+            },
+        });
+    }
+    const row = state.rows.find((row) => row.id.replaceAll('-', '') === path.split('/').pop());
+    if (request.method() === 'HEAD') {
+        if (!row) return route.fulfill({ status: 404, headers });
+        return route.fulfill({
+            status: 200,
+            headers: {
+                ...headers,
+                'Upload-Length': String(row.size_bytes),
+                'Upload-Offset': String(row.uploaded_bytes),
             },
         });
     }
     assert.equal(request.method(), 'PATCH');
-    const row = state.rows.find((row) => row.id === path.split('/').pop());
     assert.ok(row);
     await new Promise((resolve) => state.gates.push(resolve));
     const body = request.postDataBuffer();

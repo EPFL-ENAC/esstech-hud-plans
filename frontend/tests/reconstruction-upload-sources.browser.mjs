@@ -131,7 +131,8 @@ try {
                                     return [key, Buffer.from(value, 'base64').toString()];
                                 }),
                         );
-                        const id = String(rows.length + 1).padStart(32, '0');
+                        const id = request.headers()['x-hud-upload-id'];
+                        assert.match(id, /^[0-9a-f-]{36}$/);
                         rows.push({
                             id,
                             user_id: 'sources-owner',
@@ -148,22 +149,26 @@ try {
                             status: 201,
                             headers: {
                                 ...headers,
-                                Location: `${origin}/sources-api/tus/files/${id}`,
+                                Location: `${origin}/sources-api/tus/files/${id.replaceAll('-', '')}`,
                             },
                         });
                     }
-                    const row = rows.find((row) => row.id === path.split('/').pop());
-                    assert.ok(row);
-                    if (request.method() === 'HEAD')
+                    const row = rows.find(
+                        (row) => row.id.replaceAll('-', '') === path.split('/').pop(),
+                    );
+                    if (request.method() === 'HEAD') {
+                        if (!row) return route.fulfill({ status: 404, headers });
                         return route.fulfill({
                             status: 200,
                             headers: {
                                 ...headers,
                                 'Upload-Length': String(row.size_bytes),
-                                'Upload-Offset': '0',
+                                'Upload-Offset': String(row.uploaded_bytes),
                             },
                         });
+                    }
                     assert.equal(request.method(), 'PATCH');
+                    assert.ok(row);
                     await new Promise((resolve) => patches.push({ row, release: resolve }));
                     row.status = 'uploaded';
                     row.uploaded_bytes = row.size_bytes;

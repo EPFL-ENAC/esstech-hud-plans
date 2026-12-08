@@ -3,6 +3,13 @@ import { tusEndpoint } from 'src/boot/api';
 import { getAccessToken, getAuthSubject } from 'src/lib/auth';
 import { ApiError } from 'src/lib/api';
 import type { FetchProgress } from './fetchProgress';
+import {
+    requireTusUploadLocation,
+    TUS_UPLOAD_ID_HEADER,
+    tusCreationUrl,
+    tusUploadIdFromUrl,
+    tusUploadUrl,
+} from './tusUploadId';
 
 /**
  * Chunked, resumable video upload with the tus protocol through the API
@@ -30,7 +37,7 @@ export interface ResumableUploadOptions {
 }
 
 export interface ResumableUploadResult {
-    /** Application upload ID extracted from the proxied upload location URL. */
+    /** Canonical application upload UUID. */
     uploadId: string;
     /** True when a previously started upload of this file was continued. */
     resumed: boolean;
@@ -47,6 +54,8 @@ export function uploadVideoResumable(
         }
         let settled = false;
         let resumed = false;
+        let uploadId: string;
+        let registered = false;
         let reservedUrl: string | null = null;
 
         function finish(settle: () => void): void {
@@ -66,6 +75,13 @@ export function uploadVideoResumable(
             } catch (error) {
                 console.warn('Could not pause video upload', error);
             }
+        }
+
+        function failTransfer(error: unknown): void {
+            const failure =
+                error instanceof Error ? error : new Error('Video upload failed', { cause: error });
+            finish(() => reject(failure));
+            pause();
         }
 
         function onAbort(): void {
@@ -93,7 +109,6 @@ export function uploadVideoResumable(
         }
 
         const upload = new Upload(file, {
-            endpoint: tusEndpoint,
             chunkSize: UPLOAD_CHUNK_BYTES,
             retryDelays: UPLOAD_RETRY_DELAYS,
             metadata: { filename: file.name, filetype: file.type },
@@ -119,21 +134,52 @@ export function uploadVideoResumable(
             onBeforeRequest: (request) => {
                 if (settled) throw new DOMException('Aborted', 'AbortError');
                 requireAccount();
+                if (request.getMethod() === 'POST') {
+                    request.setHeader(TUS_UPLOAD_ID_HEADER, uploadId);
+                }
                 const token = getAccessToken();
                 if (token) {
                     request.setHeader('Authorization', `Bearer ${token}`);
                 }
             },
+            onAfterResponse: (request, response) => {
+                if (settled) return;
+                requireAccount();
+                const status = response.getStatus();
+                const method = request.getMethod();
+                const succeeded = status >= 200 && status < 300;
+                if (method === 'HEAD') {
+                    // tus-js-client falls back to POST on any failed HEAD when an endpoint is set.
+                    upload.options.endpoint =
+                        !registered && status === 404 ? tusCreationUrl() : null;
+                    if (succeeded && !resumed) {
+                        resumed = true;
+                        opts.onResumed?.();
+                    }
+                } else if (method === 'POST' && succeeded) {
+                    try {
+                        requireTusUploadLocation(
+                            response.getHeader('Location'),
+                            uploadId,
+                            request.getURL(),
+                        );
+                    } catch (error) {
+                        failTransfer(error);
+                        throw error;
+                    }
+                }
+            },
             onUploadUrlAvailable: () => {
                 if (settled) return;
                 requireAccount();
-                const uploadId = upload.url?.split('/').pop() ?? '';
-                if (!uploadId) {
-                    finish(() => reject(new ApiError('Upload has no location ID', 0, null)));
-                    pause();
+                try {
+                    reserveUrl(requireTusUploadLocation(upload.url, uploadId));
+                } catch (error) {
+                    failTransfer(error);
                     return;
                 }
-                reserveUrl(upload.url);
+                registered = true;
+                upload.options.endpoint = null;
                 opts.onUploadAvailable?.(uploadId);
             },
             onProgress: (bytesSent, bytesTotal) => {
@@ -142,8 +188,7 @@ export function uploadVideoResumable(
             },
             onSuccess: () => {
                 if (settled) return;
-                const uploadId = upload.url?.split('/').pop() ?? '';
-                if (!uploadId) {
+                if (tusUploadIdFromUrl(upload.url) !== uploadId) {
                     finish(() =>
                         reject(new ApiError('Upload completed without a location', 0, null)),
                     );
@@ -173,12 +218,20 @@ export function uploadVideoResumable(
             if (settled) return;
             requireAccount();
             const availableUploads = previousUploads.filter(
-                (previous) => !previous.uploadUrl || !activeUploadUrls.has(previous.uploadUrl),
+                (previous) =>
+                    previous.uploadUrl &&
+                    tusUploadIdFromUrl(previous.uploadUrl) &&
+                    !activeUploadUrls.has(previous.uploadUrl),
             );
             const previousUpload = availableUploads.length === 1 ? availableUploads[0] : undefined;
-            if (previousUpload) {
-                reserveUrl(previousUpload.uploadUrl);
+            const previousUrl = previousUpload?.uploadUrl ?? null;
+            uploadId = tusUploadIdFromUrl(previousUrl) ?? crypto.randomUUID();
+            const url = previousUrl ?? tusUploadUrl(uploadId);
+            reserveUrl(url);
+            upload.options.uploadUrl = url;
+            if (previousUpload && previousUrl) {
                 upload.resumeFromPreviousUpload(previousUpload);
+                registered = true;
                 resumed = true;
                 opts.onResumed?.();
             }

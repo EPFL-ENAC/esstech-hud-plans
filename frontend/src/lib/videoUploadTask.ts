@@ -96,6 +96,7 @@ export class VideoUploadTask extends NetworkDependentTask<VideoUploadResult> {
 
         const result = await uploadVideoTus(file, {
             ownerId: this.ownerId,
+            uploadId: record.remote?.uploadId ?? record.id,
             uploadUrl: record.remote?.uploadUrl ?? null,
             signal,
             onCheckpoint: async (remote) => {

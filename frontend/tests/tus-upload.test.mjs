@@ -4,6 +4,10 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { test } from 'node:test';
 import { deferred, importTypeScript } from './helpers/typescript.mjs';
 
+const tusEndpoint = 'https://hud.test/tus/files/';
+const previousId = 'aabbccdd-0011-4233-8444-556677889900';
+const previousUrl = `${tusEndpoint}${previousId.replaceAll('-', '')}`;
+
 class ApiError extends Error {
     constructor(message, status, body) {
         super(message);
@@ -22,7 +26,7 @@ async function fixture(t, behavior = {}) {
     let token = 'first-token';
     let subject = 'user-a';
     class Upload {
-        url = 'https://hud.test/tus/files/upload-id';
+        url = null;
         starts = 0;
         resumes = [];
         aborts = [];
@@ -37,10 +41,12 @@ async function fixture(t, behavior = {}) {
         }
         resumeFromPreviousUpload(previous) {
             this.resumes.push(previous);
+            this.url = previous.uploadUrl;
             if (behavior.resumeThrows) throw behavior.resumeThrows;
         }
         start() {
             this.starts++;
+            this.url ??= this.options.uploadUrl;
             if (behavior.startThrows) throw behavior.startThrows;
         }
         abort(terminate) {
@@ -51,15 +57,20 @@ async function fixture(t, behavior = {}) {
                 : Promise.resolve();
         }
     }
+    const identity = await importTypeScript(t, 'src/lib/utils/tusUploadId.ts', {
+        'src/boot/api': { tusEndpoint },
+    });
     const { uploadVideoResumable } = await importTypeScript(t, 'src/lib/utils/tusUpload.ts', {
         'tus-js-client': { Upload, DetailedError },
-        'src/boot/api': { tusEndpoint: 'https://hud.test/tus/files/' },
+        'src/boot/api': { tusEndpoint },
         'src/lib/auth': { getAccessToken: () => token, getAuthSubject: () => subject },
         'src/lib/api': { ApiError },
+        './tusUploadId': identity,
     });
     return {
         lookup,
         uploads,
+        uploadId: (index) => identity.tusUploadIdFromUrl(uploads[index].url),
         upload: (opts) => uploadVideoResumable(behavior.file ?? { name: 'scan.mp4' }, opts),
         setToken: (value) => (token = value),
         setSubject: (value) => (subject = value),
@@ -158,7 +169,7 @@ for (const outcome of ['success', 'error', 'missing-location']) {
         assert.equal(getEventListeners(controller.signal, 'abort').length, 1);
         if (outcome === 'success') {
             upload.options.onSuccess();
-            assert.deepEqual(await promise, { uploadId: 'upload-id', resumed: false });
+            assert.deepEqual(await promise, { uploadId: f.uploadId(0), resumed: false });
         } else if (outcome === 'error') {
             upload.options.onError(new DetailedError('Unauthorized'));
             await assert.rejects(promise, { status: 401 });
@@ -185,7 +196,7 @@ test('lookup failure falls back to one fresh upload', async (t) => {
     assert.equal(upload.starts, 1);
     assert.deepEqual(upload.resumes, []);
     upload.options.onSuccess();
-    assert.deepEqual(await promise, { uploadId: 'upload-id', resumed: false });
+    assert.deepEqual(await promise, { uploadId: f.uploadId(0), resumed: false });
 });
 
 for (const failure of ['startThrows', 'resumeThrows']) {
@@ -194,7 +205,7 @@ for (const failure of ['startThrows', 'resumeThrows']) {
         const f = await fixture(t, { [failure]: error });
         const controller = new AbortController();
         const promise = f.upload({ signal: controller.signal });
-        f.lookup.resolve(failure === 'resumeThrows' ? [{}] : []);
+        f.lookup.resolve(failure === 'resumeThrows' ? [{ uploadUrl: previousUrl }] : []);
         await assert.rejects(promise, (received) => received === error);
         assert.equal(f.uploads[0].starts, failure === 'startThrows' ? 1 : 0);
         assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
@@ -207,7 +218,7 @@ test('resuming retains transport settings and reads the token per request', asyn
     const f = await fixture(t);
     let resumed = 0;
     const promise = f.upload({ onResumed: () => resumed++ });
-    const previous = { uploadUrl: 'https://hud.test/tus/files/previous' };
+    const previous = { uploadUrl: previousUrl };
     f.lookup.resolve([previous]);
     await nextTurn();
     const upload = f.uploads[0];
@@ -218,7 +229,7 @@ test('resuming retains transport settings and reads the token per request', asyn
     assert.deepEqual(upload.options.metadata, { filename: 'scan.mp4', filetype: undefined });
     assert.equal(upload.options.removeFingerprintOnSuccess, true);
     const headers = [];
-    const request = { setHeader: (...args) => headers.push(args) };
+    const request = { getMethod: () => 'PATCH', setHeader: (...args) => headers.push(args) };
     upload.options.onBeforeRequest(request);
     f.setToken('refreshed-token');
     upload.options.onBeforeRequest(request);
@@ -227,7 +238,7 @@ test('resuming retains transport settings and reads the token per request', asyn
         ['Authorization', 'Bearer refreshed-token'],
     ]);
     upload.options.onSuccess();
-    assert.deepEqual(await promise, { uploadId: 'upload-id', resumed: true });
+    assert.deepEqual(await promise, { uploadId: previousId, resumed: true });
 });
 
 test('abort from the resume callback prevents startup', async (t) => {
@@ -237,7 +248,7 @@ test('abort from the resume callback prevents startup', async (t) => {
         signal: controller.signal,
         onResumed: () => controller.abort(),
     });
-    f.lookup.resolve([{}]);
+    f.lookup.resolve([{ uploadUrl: previousUrl }]);
     await assert.rejects(promise, { name: 'AbortError' });
     assert.equal(f.uploads[0].starts, 0);
 });
@@ -283,7 +294,7 @@ for (const changedSubject of [null, 'user-b']) {
         await nextTurn();
         const upload = f.uploads[0];
         const headers = [];
-        const request = { setHeader: (...args) => headers.push(args) };
+        const request = { getMethod: () => 'PATCH', setHeader: (...args) => headers.push(args) };
         upload.options.onBeforeRequest(request);
         f.setToken('refreshed-token');
         upload.options.onBeforeRequest(request);
@@ -313,7 +324,7 @@ for (const settlement of ['success', 'error', 'abort']) {
     test(`active resume URLs are reserved until ${settlement}`, async (t) => {
         const f = await fixture(t);
         const controller = new AbortController();
-        const previous = { uploadUrl: 'https://hud.test/tus/files/previous' };
+        const previous = { uploadUrl: previousUrl };
         const first = f.upload({ signal: controller.signal });
         f.lookup.resolve([previous]);
         await nextTurn();
@@ -366,13 +377,13 @@ for (const resumed of [false, true]) {
         void promise.then(() => {
             complete = true;
         });
-        f.lookup.resolve(resumed ? [{ uploadUrl: 'https://hud.test/tus/files/upload-id' }] : []);
+        f.lookup.resolve(resumed ? [{ uploadUrl: previousUrl }] : []);
         await nextTurn();
         f.uploads[0].options.onUploadUrlAvailable();
-        assert.deepEqual(available, ['upload-id']);
+        assert.deepEqual(available, [f.uploadId(0)]);
         assert.equal(complete, false);
         f.uploads[0].options.onSuccess();
-        assert.deepEqual(await promise, { uploadId: 'upload-id', resumed });
+        assert.deepEqual(await promise, { uploadId: f.uploadId(0), resumed });
     });
 }
 

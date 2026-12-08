@@ -239,21 +239,80 @@ def real_tus(
             asyncio.run(cleanup())
 
 
-def _start_upload(real_tus: TusIntegration) -> tuple[str, str]:
+def _create_tus_upload(
+    client: httpx.Client,
+    upload_id: UUID,
+    *,
+    token: str = "owner-token",
+) -> httpx.Response:
     metadata = base64.b64encode(b"scan.mp4").decode("ascii")
-    response = real_tus.client.post(
+    return client.post(
         "/tus/files/",
         headers={
+            "Authorization": f"Bearer {token}",
             "Upload-Length": "11",
             "Upload-Metadata": f"filename {metadata}",
-            TUS_UPLOAD_ID_HEADER: "client-cannot-choose-id",
+            TUS_UPLOAD_ID_HEADER: str(upload_id),
             TUS_HOOK_SECRET_HEADER: "client-cannot-choose-secret",
         },
     )
+
+
+def _start_upload(real_tus: TusIntegration) -> tuple[str, str]:
+    upload_id = uuid4()
+    response = _create_tus_upload(real_tus.client, upload_id)
     assert response.status_code == 201, response.text
     location = response.headers["Location"]
-    upload_id = location.rsplit("/", 1)[1]
-    return location, upload_id
+    assert location.rsplit("/", 1)[1] == upload_id.hex
+    return location, upload_id.hex
+
+
+def test_real_tus_duplicate_creations_preserve_partial_bytes(
+    real_tus: TusIntegration,
+) -> None:
+    client = real_tus.client
+    location, upload_id = _start_upload(real_tus)
+    partial = client.patch(
+        location,
+        headers={
+            "Content-Type": "application/offset+octet-stream",
+            "Upload-Offset": "0",
+        },
+        content=b"video",
+    )
+    assert partial.status_code == 204, partial.text
+
+    for token in ("owner-token", "other-token"):
+        replay = _create_tus_upload(client, UUID(upload_id), token=token)
+        assert replay.status_code == 409, replay.text
+        head = client.head(location)
+        assert head.status_code == 200
+        assert head.headers["Upload-Offset"] == "5"
+        assert (real_tus.upload_directory / upload_id).read_bytes() == b"video"
+
+    assert client.get(f"/uploads/{upload_id}").json()["id"] == str(UUID(upload_id))
+    other = client.head(location, headers={"Authorization": "Bearer other-token"})
+    assert other.status_code == 404
+
+
+def test_real_tus_concurrent_creations_accept_only_one_request(
+    real_tus: TusIntegration,
+) -> None:
+    client = real_tus.client
+    upload_id = uuid4()
+    barrier = threading.Barrier(2)
+
+    def create() -> httpx.Response:
+        barrier.wait(timeout=10)
+        return _create_tus_upload(client, upload_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: create(), range(2)))
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert [row["id"] for row in client.get("/uploads").json()["items"]] == [
+        str(upload_id)
+    ]
 
 
 def test_real_tus_registration_resume_completion_and_delete(
@@ -445,10 +504,11 @@ def test_real_tus_upload_is_reusable_for_both_reconstruction_routes(
         assert source.read_bytes() == b"video bytes"
     assert not (real_tus.upload_directory / upload_id).exists()
     assert client.delete(f"/uploads/{upload_id}").status_code == 204
+    assert client.get(f"/uploads/{upload_id}").status_code == 404
     assert source.read_bytes() == b"video bytes"
     rows = client.get(f"/buildings/{building_id}/reconstructions").json()["items"]
     assert len(rows) == 2
-    assert all(row["upload_id"] is None for row in rows)
+    assert all(row["upload_id"] == str(UUID(upload_id)) for row in rows)
     for row in rows:
         response = client.get(
             f"/buildings/{building_id}/reconstructions/{row['id']}/video"
@@ -599,8 +659,13 @@ def test_concurrent_hook_delivery_preserves_one_row_and_timestamp(
                 ]
             )
 
-    assert all(
-        response.status_code == 200 for response in asyncio.run(deliver([payload] * 5))
+    responses = asyncio.run(deliver([payload] * 5))
+    assert all(response.status_code == 200 for response in responses)
+    assert [response.json() for response in responses].count(
+        {"ChangeFileInfo": {"ID": upload_id}}
+    ) == 1
+    assert (
+        sum(response.json().get("RejectUpload", False) for response in responses) == 4
     )
     assert len(real_tus.client.get("/uploads").json()["items"]) == 1
     scheduled: list[dict[str, Any]] = []

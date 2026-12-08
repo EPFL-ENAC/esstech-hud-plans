@@ -1,9 +1,15 @@
 import { DetailedError, Upload } from 'tus-js-client';
-import { tusEndpoint } from 'src/boot/api';
 import { ApiError } from 'src/lib/api';
 import { getAccessToken, getAuthSubject } from 'src/lib/auth';
 import type { RemoteUpload } from 'src/lib/localUploadsRegistry';
 import type { FetchProgress } from './fetchProgress';
+import {
+    normalizeTusUploadId,
+    requireTusUploadLocation,
+    TUS_UPLOAD_ID_HEADER,
+    tusCreationUrl,
+    tusUploadUrl,
+} from './tusUploadId';
 
 const UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024;
 const UPLOAD_RETRY_DELAYS = [0, 1000, 3000, 5000, 10000, 20000];
@@ -14,6 +20,7 @@ export interface TusUploadResult extends RemoteUpload {
 
 export interface TaskTusUploadOptions {
     ownerId: string;
+    uploadId: string;
     uploadUrl: string | null;
     signal: AbortSignal;
     onCheckpoint: (remote: RemoteUpload) => Promise<void>;
@@ -25,6 +32,7 @@ export async function uploadVideoTus(
     file: File,
     {
         ownerId,
+        uploadId: requestedId,
         uploadUrl,
         signal,
         onCheckpoint,
@@ -33,10 +41,14 @@ export async function uploadVideoTus(
     }: TaskTusUploadOptions,
 ): Promise<TusUploadResult> {
     signal.throwIfAborted();
+    const uploadId = normalizeTusUploadId(requestedId);
+    if (uploadId === null) throw new Error('Invalid upload ID');
+    if (uploadUrl !== null) requireTusUploadLocation(uploadUrl, uploadId);
 
     return new Promise((resolve, reject) => {
         let settled = false;
         let resumed = uploadUrl !== null;
+        let registered = uploadUrl !== null;
 
         async function fail(error: unknown): Promise<void> {
             if (settled) return;
@@ -72,33 +84,15 @@ export async function uploadVideoTus(
             return true;
         }
 
-        function readResult(): TusUploadResult {
-            if (!upload.url) {
-                throw new Error('Upload has no location ID');
-            }
-
-            let location: URL;
-            try {
-                location = new URL(upload.url);
-            } catch {
-                throw new Error('Upload has an invalid location');
-            }
-
-            const uploadId = location.pathname.split('/').pop();
-            if (!uploadId) {
-                throw new Error('Upload has no location ID');
-            }
-
-            return {
-                uploadId,
-                uploadUrl: upload.url,
-                resumed,
-            };
-        }
+        const readResult = (): TusUploadResult => ({
+            uploadId,
+            uploadUrl: requireTusUploadLocation(upload.url, uploadId),
+            resumed,
+        });
 
         const upload = new Upload(file, {
-            endpoint: uploadUrl === null ? tusEndpoint : null,
-            uploadUrl,
+            endpoint: null,
+            uploadUrl: uploadUrl ?? tusUploadUrl(uploadId),
             chunkSize: UPLOAD_CHUNK_BYTES,
             retryDelays: UPLOAD_RETRY_DELAYS,
             metadata: {
@@ -113,8 +107,8 @@ export async function uploadVideoTus(
                     throw new DOMException('Aborted', 'AbortError');
                 }
 
-                if (request.getMethod() === 'HEAD') {
-                    resumed = true;
+                if (request.getMethod() === 'POST') {
+                    request.setHeader(TUS_UPLOAD_ID_HEADER, uploadId);
                 }
 
                 // Read the current token for every request.
@@ -125,29 +119,28 @@ export async function uploadVideoTus(
             },
             onAfterResponse: async (request, response) => {
                 if (!isActive()) return;
-                if (
-                    request.getMethod() === 'POST' &&
-                    response.getStatus() >= 200 &&
-                    response.getStatus() < 300
-                ) {
-                    try {
-                        const location = response.getHeader('Location');
-                        if (!location) throw new Error('Upload has no location ID');
-                        const url = new URL(location, request.getURL());
-                        const uploadId = url.pathname.split('/').pop();
-                        if (!uploadId) throw new Error('Upload has no location ID');
-
-                        await onCheckpoint({
-                            uploadId,
-                            uploadUrl: url.toString(),
-                        });
-                    } catch (error) {
-                        // Settle with the original persistence error, not Tus's wrapper.
-                        await fail(error);
-                        throw error;
-                    }
-                    if (!isActive()) throw new DOMException('Aborted', 'AbortError');
+                const method = request.getMethod();
+                const status = response.getStatus();
+                const succeeded = status >= 200 && status < 300;
+                if (method === 'HEAD') {
+                    upload.options.endpoint =
+                        !registered && status === 404 ? tusCreationUrl() : null;
+                    if (succeeded) resumed = true;
                 }
+                if (registered || !succeeded || (method !== 'HEAD' && method !== 'POST')) return;
+
+                try {
+                    const location =
+                        method === 'POST' ? response.getHeader('Location') : request.getURL();
+                    const url = requireTusUploadLocation(location, uploadId, request.getURL());
+                    await onCheckpoint({ uploadId, uploadUrl: url });
+                    registered = true;
+                } catch (error) {
+                    // Settle with the original persistence error, not Tus's wrapper.
+                    await fail(error);
+                    throw error;
+                }
+                if (!isActive()) throw new DOMException('Aborted', 'AbortError');
             },
             onUploadUrlAvailable: () => {
                 if (!isActive()) return;
@@ -179,16 +172,21 @@ export async function uploadVideoTus(
                 }
             },
             onError: (error) => {
-                const failure =
-                    error instanceof DetailedError
-                        ? new ApiError(
-                              `Upload failed: ${error.message}`,
-                              error.originalResponse?.getStatus() ?? 0,
-                              null,
-                          )
-                        : error;
+                if (!(error instanceof DetailedError)) {
+                    void fail(error);
+                    return;
+                }
 
-                void fail(failure);
+                const status = error.originalResponse?.getStatus() ?? 0;
+                if (status === 409 && error.originalRequest?.getMethod() === 'POST') {
+                    void fail(
+                        new Error('Upload ID is already registered. Start a new upload.', {
+                            cause: error,
+                        }),
+                    );
+                    return;
+                }
+                void fail(new ApiError(`Upload failed: ${error.message}`, status, null));
             },
         });
 

@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import { deferred, importTypeScript } from './helpers/typescript.mjs';
 import { MemoryLocalUploadsRegistry } from './helpers/localUploadsRegistry.mjs';
 
+const tusEndpoint = 'https://hud.test/tus/files/';
+const uploadId = 'aabbccdd-0011-4233-8444-556677889900';
+const uploadPath = `/tus/files/${uploadId.replaceAll('-', '')}`;
+
 class ApiError extends Error {
     constructor(message, status, body) {
         super(message);
@@ -13,9 +17,10 @@ class ApiError extends Error {
 }
 
 class DetailedError extends Error {
-    constructor(message, status) {
+    constructor(message, status, method) {
         super(message);
         this.originalResponse = status === 0 ? null : { getStatus: () => status };
+        this.originalRequest = method ? { getMethod: () => method } : null;
     }
 }
 
@@ -27,18 +32,21 @@ const api = {
 };
 
 async function loadTransport(t, tus, auth) {
+    const boot = { tusEndpoint };
     return importTypeScript(t, 'src/lib/utils/taskTusUpload.ts', {
         'tus-js-client': tus,
-        'src/boot/api': {
-            tusEndpoint: 'https://hud.test/tus/files/',
-        },
+        'src/boot/api': boot,
         'src/lib/api': api,
         'src/lib/auth': auth,
+        './tusUploadId': await importTypeScript(t, 'src/lib/utils/tusUploadId.ts', {
+            'src/boot/api': boot,
+        }),
     });
 }
 
 async function fixture(t, { abortPromise = Promise.resolve() } = {}) {
     const uploads = [];
+    const announced = new Set();
     let ownerId = 'owner';
     let token = 'first-token';
 
@@ -83,6 +91,7 @@ async function fixture(t, { abortPromise = Promise.resolve() } = {}) {
         'owner',
         new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
     );
+    const uploadUrl = `${tusEndpoint}${localUpload.id.replaceAll('-', '')}`;
     const { VideoUploadTask } = await importTypeScript(t, 'src/lib/videoUploadTask.ts', {
         vue: import.meta.resolve('vue'),
         'src/lib/api': api,
@@ -96,7 +105,9 @@ async function fixture(t, { abortPromise = Promise.resolve() } = {}) {
         uploads,
         registry,
         localUpload,
+        uploadUrl,
         LocalUploadStorageError: localUploads.LocalUploadStorageError,
+        restore: (snapshot) => VideoUploadTask.deserialize(snapshot, registry),
         task: (options = {}) =>
             new VideoUploadTask({
                 ownerId: 'owner',
@@ -105,20 +116,22 @@ async function fixture(t, { abortPromise = Promise.resolve() } = {}) {
                 uploads: registry,
                 ...options,
             }),
-        async announce(index, url = 'https://hud.test/tus/files/upload-id') {
+        async announce(index, url = uploadUrl) {
             const upload = uploads[index];
-            if (upload.options.uploadUrl === null) {
+            const stored = await registry.get('owner', localUpload.id);
+            if (!announced.has(index)) {
                 try {
                     await upload.options.onAfterResponse(
                         {
-                            getMethod: () => 'POST',
-                            getURL: () => 'https://hud.test/tus/files/',
+                            getMethod: () => (stored.remote === null ? 'POST' : 'HEAD'),
+                            getURL: () => (stored.remote === null ? tusEndpoint : url),
                         },
-                        tusResponse(201, { Location: url }),
+                        tusResponse(stored.remote === null ? 201 : 200, { Location: url }),
                     );
                 } catch {
                     return;
                 }
+                announced.add(index);
             }
             if (upload.aborts.length > 0) return;
             upload.url = url;
@@ -158,10 +171,10 @@ test('publishes progress, early availability, and completion', async (t) => {
     await f.announce(0);
     f.uploads[0].options.onProgress(2, 5);
 
-    assert.deepEqual(available, ['upload-id']);
+    assert.deepEqual(available, [f.localUpload.id]);
     assert.deepEqual((await f.registry.get('owner', task.localUploadId)).remote, {
-        uploadId: 'upload-id',
-        uploadUrl: 'https://hud.test/tus/files/upload-id',
+        uploadId: f.localUpload.id,
+        uploadUrl: f.uploadUrl,
     });
     assert.equal(task.state.status, 'running');
     assert.deepEqual(task.state.progress, {
@@ -173,7 +186,7 @@ test('publishes progress, early availability, and completion', async (t) => {
 
     const result = await attempt;
     assert.deepEqual(result, {
-        uploadId: 'upload-id',
+        uploadId: f.localUpload.id,
         resumed: false,
     });
     assert.deepEqual(completed, [result]);
@@ -190,7 +203,7 @@ test('retry uses the exact URL without discovery or replacement', async (t) => {
     const firstAttempt = task.retryOrResume();
     await nextTurn();
 
-    assert.equal(f.uploads[0].options.uploadUrl, null);
+    assert.equal(f.uploads[0].options.uploadUrl, f.uploadUrl);
     assert.equal(f.uploads[0].options.storeFingerprintForResuming, false);
     assert.equal(f.uploads[0].options.removeFingerprintOnSuccess, false);
 
@@ -204,7 +217,7 @@ test('retry uses the exact URL without discovery or replacement', async (t) => {
     await nextTurn();
 
     const upload = f.uploads[1];
-    assert.equal(upload.options.uploadUrl, 'https://hud.test/tus/files/upload-id');
+    assert.equal(upload.options.uploadUrl, f.uploadUrl);
     assert.equal(upload.options.endpoint, null);
     assert.deepEqual(upload.options.retryDelays, [0, 1000, 3000, 5000, 10000, 20000]);
 
@@ -212,10 +225,38 @@ test('retry uses the exact URL without discovery or replacement', async (t) => {
     upload.options.onSuccess();
 
     assert.deepEqual(await secondAttempt, {
-        uploadId: 'upload-id',
+        uploadId: f.localUpload.id,
         resumed: true,
     });
-    assert.deepEqual(available, ['upload-id']);
+    assert.deepEqual(available, [f.localUpload.id]);
+});
+
+test('a restored task probes its persisted ID even without a remote checkpoint', async (t) => {
+    const f = await fixture(t);
+    const task = f.task();
+    const attempt = task.retryOrResume();
+    await nextTurn();
+    await task.pause();
+    await attempt;
+    assert.equal((await f.registry.get('owner', task.localUploadId)).remote, null);
+
+    const restored = f.restore(task.serialize());
+    const retry = restored.retryOrResume();
+    await nextTurn();
+    const upload = f.uploads[1];
+    assert.equal(upload.options.uploadUrl, f.uploadUrl);
+    await upload.options.onAfterResponse(
+        { getMethod: () => 'HEAD', getURL: () => f.uploadUrl },
+        tusResponse(200, { 'Upload-Offset': '2', 'Upload-Length': '5' }),
+    );
+    upload.options.onUploadUrlAvailable();
+    upload.options.onSuccess();
+
+    assert.deepEqual(await retry, { uploadId: f.localUpload.id, resumed: true });
+    assert.deepEqual((await f.registry.get('owner', restored.localUploadId)).remote, {
+        uploadId: f.localUpload.id,
+        uploadUrl: f.uploadUrl,
+    });
 });
 
 test('reads the token for each request and detects account changes', async (t) => {
@@ -314,17 +355,36 @@ for (const [status, expected] of [
     });
 }
 
-test('invalid locations produce permanent failures', async (t) => {
+for (const [location, message] of [
+    [tusEndpoint, 'Upload has no location ID'],
+    [new URL(uploadPath, tusEndpoint).href, 'Upload location does not match the requested ID'],
+]) {
+    test(`${message} produces a permanent failure`, async (t) => {
+        const f = await fixture(t);
+        const task = f.task();
+        const attempt = task.retryOrResume();
+        await nextTurn();
+
+        await f.announce(0, location);
+        await attempt;
+
+        assert.equal(task.state.status, 'failed');
+        assert.equal(task.failure.message, message);
+        assert.equal((await f.registry.get('owner', task.localUploadId)).remote, null);
+    });
+}
+
+test('a creation conflict that outlasts transport retries fails the task', async (t) => {
     const f = await fixture(t);
     const task = f.task();
     const attempt = task.retryOrResume();
     await nextTurn();
 
-    await f.announce(0, 'https://hud.test/tus/files/');
+    f.uploads[0].options.onError(new DetailedError('Upload failed', 409, 'POST'));
     await attempt;
 
     assert.equal(task.state.status, 'failed');
-    assert.equal(task.failure.message, 'Upload has no location ID');
+    assert.match(task.failure.message, /Start a new upload/);
 });
 
 test('availability callback failure does not fail the upload', async (t) => {
@@ -357,7 +417,7 @@ function tusResponse(status, headers = {}) {
     };
 }
 
-async function realTransport(t, respond) {
+async function realTransport(t, respond, { direct = false } = {}) {
     const tus = await import('tus-js-client');
     const requests = [];
     const forbiddenStorage = () => {
@@ -368,12 +428,14 @@ async function realTransport(t, respond) {
         constructor(file, options) {
             super(file, {
                 ...options,
-                urlStorage: {
-                    findAllUploads: forbiddenStorage,
-                    findUploadsByFingerprint: forbiddenStorage,
-                    addUpload: forbiddenStorage,
-                    removeUpload: forbiddenStorage,
-                },
+                ...(!direct && {
+                    urlStorage: {
+                        findAllUploads: forbiddenStorage,
+                        findUploadsByFingerprint: forbiddenStorage,
+                        addUpload: forbiddenStorage,
+                        removeUpload: forbiddenStorage,
+                    },
+                }),
                 fileReader: {
                     async openFile() {
                         return {
@@ -412,28 +474,90 @@ async function realTransport(t, respond) {
         }
     }
 
-    const transport = await loadTransport(
-        t,
-        {
-            Upload,
-            DetailedError: tus.DetailedError,
-        },
-        {
-            getAuthSubject: () => 'owner',
-            getAccessToken: () => 'token',
-        },
-    );
+    const tusModule = { Upload, DetailedError: tus.DetailedError };
+    const auth = { getAuthSubject: () => 'owner', getAccessToken: () => 'token' };
+    const boot = { tusEndpoint };
+    const transport = direct
+        ? await importTypeScript(t, 'src/lib/utils/tusUpload.ts', {
+              'tus-js-client': tusModule,
+              'src/boot/api': boot,
+              'src/lib/api': api,
+              'src/lib/auth': auth,
+              './tusUploadId': await importTypeScript(t, 'src/lib/utils/tusUploadId.ts', {
+                  'src/boot/api': boot,
+              }),
+          })
+        : await loadTransport(t, tusModule, auth);
     return { ...transport, requests };
+}
+
+for (const direct of [true, false]) {
+    const flow = direct ? 'direct' : 'queued';
+
+    test(`real Tus recovers a lost ${flow} POST by resuming the same ID`, async (t) => {
+        let submittedId;
+        let expectedUrl;
+        const checkpoints = [];
+        const available = [];
+        const transport = await realTransport(
+            t,
+            async (request) => {
+                if (request.method === 'POST') {
+                    assert.equal(submittedId, undefined);
+                    submittedId = request.headers.get('X-HUD-Upload-ID');
+                    assert.match(submittedId, /^[0-9a-f-]{36}$/);
+                    expectedUrl = `${tusEndpoint}${submittedId.replaceAll('-', '')}`;
+                    throw new Error('Response lost after creation');
+                }
+                if (request.method === 'HEAD') {
+                    if (!submittedId) return tusResponse(404);
+                    assert.equal(request.url, expectedUrl);
+                    return tusResponse(200, { 'Upload-Offset': '2', 'Upload-Length': '5' });
+                }
+                assert.equal(request.url, expectedUrl);
+                assert.equal(request.headers.get('Upload-Offset'), '2');
+                assert.equal(await request.body.text(), 'deo');
+                return tusResponse(204, { 'Upload-Offset': '5' });
+            },
+            { direct },
+        );
+        const file = new File(['video'], 'clip.mp4');
+        const result = direct
+            ? await transport.uploadVideoResumable(file, {
+                  subject: 'owner',
+                  onUploadAvailable: (id) => available.push(id),
+              })
+            : await transport.uploadVideoTus(file, {
+                  ownerId: 'owner',
+                  uploadId,
+                  uploadUrl: null,
+                  signal: new AbortController().signal,
+                  onCheckpoint: async (remote) => checkpoints.push(remote),
+                  onProgress() {},
+                  onUploadAvailable: (value) => available.push(value.uploadId),
+              });
+
+        assert.equal(transport.requests[0].url, expectedUrl);
+        assert.deepEqual(
+            transport.requests.map(({ method }) => method),
+            ['HEAD', 'POST', 'HEAD', 'PATCH'],
+        );
+        assert.deepEqual(available, [submittedId]);
+        assert.equal(result.uploadId, submittedId);
+        assert.equal(result.resumed, true);
+        if (!direct) assert.deepEqual(checkpoints, [{ uploadId, uploadUrl: expectedUrl }]);
+    });
 }
 
 test('real Tus never replaces a missing pinned upload or uses URL storage', async (t) => {
     for (const status of [404, 410]) {
         const transport = await realTransport(t, () => tusResponse(status));
-        const uploadUrl = 'https://hud.test/tus/files/missing';
+        const uploadUrl = new URL(uploadPath, tusEndpoint).href;
 
         await assert.rejects(
             transport.uploadVideoTus(new File(['video'], 'clip.mp4'), {
                 ownerId: 'owner',
+                uploadId,
                 uploadUrl,
                 signal: new AbortController().signal,
                 onCheckpoint: () => Promise.resolve(),
@@ -455,18 +579,22 @@ test('real Tus never replaces a missing pinned upload or uses URL storage', asyn
 });
 
 test('real Tus creates once and resumes from the confirmed offset after a lost PATCH response', async (t) => {
-    const uploadUrl = 'https://hud.test/tus/files/created';
+    const uploadUrl = new URL(uploadPath, tusEndpoint).href;
     const available = [];
     let accepted = '';
     let offset = 0;
+    let created = false;
     let dropResponse = true;
     const transport = await realTransport(t, async (request) => {
         assert.equal(request.headers.get('Authorization'), 'Bearer token');
         if (request.method === 'POST') {
+            assert.equal(request.headers.get('X-HUD-Upload-ID'), uploadId);
+            created = true;
             return tusResponse(201, { Location: uploadUrl });
         }
         assert.equal(request.url, uploadUrl);
         if (request.method === 'HEAD') {
+            if (!created) return tusResponse(404);
             return tusResponse(200, { 'Upload-Offset': String(offset), 'Upload-Length': '5' });
         }
         assert.equal(request.method, 'PATCH');
@@ -485,6 +613,7 @@ test('real Tus creates once and resumes from the confirmed offset after a lost P
 
     const result = await transport.uploadVideoTus(new File(['video'], 'clip.mp4'), {
         ownerId: 'owner',
+        uploadId,
         uploadUrl: null,
         signal: new AbortController().signal,
         onCheckpoint: () => Promise.resolve(),
@@ -495,9 +624,9 @@ test('real Tus creates once and resumes from the confirmed offset after a lost P
     assert.equal(accepted, 'video');
     assert.deepEqual(
         transport.requests.map(({ method }) => method),
-        ['POST', 'PATCH', 'HEAD', 'PATCH'],
+        ['HEAD', 'POST', 'PATCH', 'HEAD', 'PATCH'],
     );
-    assert.deepEqual(result, { uploadId: 'created', uploadUrl, resumed: true });
+    assert.deepEqual(result, { uploadId, uploadUrl, resumed: true });
     assert.deepEqual(
         available.map(({ resumed }) => resumed),
         [false, true],
@@ -509,17 +638,19 @@ test('real Tus waits for a durable creation URL before availability or PATCH', a
     const checkpointStarted = deferred();
     const available = [];
     const transport = await realTransport(t, (request) => {
-        if (request.method === 'POST') return tusResponse(201, { Location: '/tus/files/durable' });
+        if (request.method === 'HEAD') return tusResponse(404);
+        if (request.method === 'POST') return tusResponse(201, { Location: uploadPath });
         return tusResponse(204, { 'Upload-Offset': '5' });
     });
     const pending = transport.uploadVideoTus(new File(['video'], 'clip.mp4'), {
         ownerId: 'owner',
+        uploadId,
         uploadUrl: null,
         signal: new AbortController().signal,
         async onCheckpoint(remote) {
             assert.deepEqual(remote, {
-                uploadId: 'durable',
-                uploadUrl: 'https://hud.test/tus/files/durable',
+                uploadId,
+                uploadUrl: new URL(uploadPath, tusEndpoint).href,
             });
             checkpointStarted.resolve();
             await commit.promise;
@@ -530,26 +661,27 @@ test('real Tus waits for a durable creation URL before availability or PATCH', a
     await checkpointStarted.promise;
     assert.deepEqual(
         transport.requests.map(({ method }) => method),
-        ['POST'],
+        ['HEAD', 'POST'],
     );
     assert.deepEqual(available, []);
     commit.resolve();
-    assert.equal((await pending).uploadId, 'durable');
+    assert.equal((await pending).uploadId, uploadId);
     assert.deepEqual(
         transport.requests.map(({ method }) => method),
-        ['POST', 'PATCH'],
+        ['HEAD', 'POST', 'PATCH'],
     );
     assert.equal(available.length, 1);
 });
 
 test('a creation checkpoint failure preserves its error and never transfers bytes', async (t) => {
     const failure = new Error('Task storage failed');
-    const transport = await realTransport(t, () =>
-        tusResponse(201, { Location: '/tus/files/durable' }),
+    const transport = await realTransport(t, (request) =>
+        request.method === 'HEAD' ? tusResponse(404) : tusResponse(201, { Location: uploadPath }),
     );
     await assert.rejects(
         transport.uploadVideoTus(new File(['video'], 'clip.mp4'), {
             ownerId: 'owner',
+            uploadId,
             uploadUrl: null,
             signal: new AbortController().signal,
             onCheckpoint: () => Promise.reject(failure),
@@ -563,7 +695,7 @@ test('a creation checkpoint failure preserves its error and never transfers byte
     await nextTurn();
     assert.deepEqual(
         transport.requests.map(({ method }) => method),
-        ['POST'],
+        ['HEAD', 'POST'],
     );
 });
 
@@ -594,7 +726,7 @@ test('failed remote writes block and retry saves the same location before resumi
     await nextTurn();
 
     assert.equal(writes, 2);
-    assert.equal(f.uploads[1].options.uploadUrl, 'https://hud.test/tus/files/upload-id');
+    assert.equal(f.uploads[1].options.uploadUrl, f.uploadUrl);
     assert.equal(f.uploads[1].options.endpoint, null);
 
     await f.announce(1);
@@ -618,11 +750,11 @@ test('a new task can use an upload retained after completion', async (t) => {
 
     const secondAttempt = second.retryOrResume();
     await nextTurn();
-    assert.equal(f.uploads[1].options.uploadUrl, 'https://hud.test/tus/files/upload-id');
+    assert.equal(f.uploads[1].options.uploadUrl, f.uploadUrl);
     assert.equal(f.uploads[1].options.endpoint, null);
     await f.announce(1);
     f.uploads[1].options.onSuccess();
 
-    assert.deepEqual(await secondAttempt, { uploadId: 'upload-id', resumed: true });
+    assert.deepEqual(await secondAttempt, { uploadId: f.localUpload.id, resumed: true });
     assert.equal(await (await f.registry.getFile('owner', first.localUploadId)).text(), 'video');
 });
