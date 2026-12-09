@@ -9,6 +9,17 @@
                 :disable="isScheduling"
                 @update:model-value="onFileSelected"
             />
+            <q-btn
+                class="full-width q-mt-sm"
+                color="primary"
+                outline
+                no-caps
+                icon="videocam"
+                :label="t('uploads.record.action')"
+                :disable="isScheduling"
+                :to="{ name: 'app-record-upload' }"
+                replace
+            />
             <p v-if="scheduleError" class="text-negative q-mt-sm q-mb-none" role="alert">
                 {{ t('uploads.scheduleFailed') }}
             </p>

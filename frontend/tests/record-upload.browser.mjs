@@ -214,7 +214,152 @@ const browser = await chromium.launch({
     headless: true,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
 });
+
+async function testPowerSyncRecordUpload() {
+    const context = await browser.newContext({
+        viewport: { width: 1440, height: 1000 },
+        serviceWorkers: 'block',
+    });
+    const api = { rows: [], gates: [], expectedToken: token };
+    try {
+        await context.addInitScript((token) => {
+            localStorage.setItem('access_token', token);
+            localStorage.setItem('hud-language', 'en');
+            localStorage.setItem('hud-hide-video-tips', 'true');
+
+            const put = IDBObjectStore.prototype.put;
+            window.recordingSaves = [];
+            IDBObjectStore.prototype.put = function (value, ...args) {
+                if (this.transaction.db.name === 'hud-files' && value instanceof File) {
+                    window.recordingSaves.push(value);
+                    if (window.failRecordingSave) {
+                        throw new DOMException(
+                            'Could not save the recording',
+                            'QuotaExceededError',
+                        );
+                    }
+                }
+                return put.call(this, value, ...args);
+            };
+        }, token);
+        await context.route('**/env.js', (route) =>
+            route.fulfill({
+                contentType: 'application/javascript',
+                body: `window.env=${JSON.stringify({ API_URL: origin, API_PATH: '/record-api', KEYCLOAK_ENDPOINT: origin, KEYCLOAK_REALM: 'test', KEYCLOAK_CLIENT_ID: 'test', SENTRY_RATE: '0' })};`,
+            }),
+        );
+        await context.route('**/record-api/**', createRecordApi(api));
+        await context.route('**/record-api/auth/powersync/token', (route) =>
+            route.fulfill({ status: 503, json: { detail: 'Sync unavailable' } }),
+        );
+
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.goto(`${origin}/#/app/uploads`);
+        const recordButton = page.locator('.record-btn-rec');
+        const uploads = page.locator('.uploads-list').getByRole('listitem');
+
+        async function startRecording() {
+            await page.getByRole('link', { name: captions.en.action, exact: true }).click();
+            await page.waitForURL('**/#/app/uploads/record');
+            await recordButton.click();
+            await page.getByRole('timer').waitFor();
+            assert.equal(
+                await page.locator('.q-drawer, .footer-tabs, .detail-drawer-scrim').count(),
+                0,
+            );
+            const preview = await page.locator('.camera-viewfinder--fullscreen').boundingBox();
+            assert.deepEqual(preview, { x: 0, y: 0, ...page.viewportSize() });
+            await delay(300);
+        }
+
+        async function finishTransfer(expectedCount) {
+            await waitFor(() => api.gates.length === 1);
+            assert.equal(api.rows.length, expectedCount);
+            const row = api.rows.at(-1);
+            const queued = uploads.filter({ hasText: row.filename });
+            await queued.getByText('Queued', { exact: true }).waitFor();
+            assert.equal(await uploads.count(), 1);
+            assert.equal(await page.locator('video').count(), 0);
+            api.gates.shift()();
+            await waitFor(() => row.status === 'uploaded');
+            await queued.waitFor({ state: 'detached' });
+        }
+
+        await startRecording();
+        await recordButton.click();
+        await page.waitForURL('**/#/app/uploads');
+        await finishTransfer(1);
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await startRecording();
+        await context.setOffline(true);
+        await recordButton.click();
+        await page.waitForURL('**/#/app/uploads');
+        await uploads.getByText('Queued', { exact: true }).waitFor();
+        assert.equal(await uploads.count(), 1);
+        assert.equal(api.rows.length, 1);
+        await context.setOffline(false);
+        await finishTransfer(2);
+
+        await startRecording();
+        await page.evaluate(() => {
+            window.failRecordingSave = true;
+        });
+        await recordButton.click();
+        await page
+            .getByRole('alert')
+            .getByText('Could not queue this upload. Try again.')
+            .waitFor();
+        assert.equal(await recordButton.isDisabled(), true);
+        assert.equal(api.rows.length, 2);
+        await page.evaluate(() => {
+            window.failRecordingSave = false;
+        });
+        await page.getByRole('button', { name: 'Retry', exact: true }).click();
+        await page.waitForURL('**/#/app/uploads');
+        await finishTransfer(3);
+        assert.equal(
+            await page.evaluate(
+                () => window.recordingSaves.at(-1) === window.recordingSaves.at(-2),
+            ),
+            true,
+        );
+
+        async function discardRecording() {
+            await page.locator('.record-btn-close').click();
+            await page.getByRole('button', { name: 'Discard capture', exact: true }).click();
+            await page.waitForURL('**/#/app/uploads');
+        }
+
+        await startRecording();
+        await discardRecording();
+        await startRecording();
+        await page.evaluate(() => {
+            document
+                .querySelector('video')
+                .srcObject.getVideoTracks()[0]
+                .dispatchEvent(new Event('ended'));
+        });
+        await page
+            .getByText('Recording was interrupted and discarded. Please record again.')
+            .waitFor();
+        await discardRecording();
+        assert.equal(await page.evaluate(() => window.recordingSaves.length), 4);
+        assert.equal(api.rows.length, 3);
+        assert.deepEqual(errors, []);
+        console.log(
+            'PowerSync recordings: online, offline, retry, discard, and interruption passed',
+        );
+    } finally {
+        api.gates.forEach((release) => release());
+        await context.close();
+    }
+}
+
 try {
+    await testPowerSyncRecordUpload();
     for (const [locale, text] of Object.entries(captions)) {
         for (const [size, viewport] of Object.entries({
             mobile: { width: 390, height: 844 },

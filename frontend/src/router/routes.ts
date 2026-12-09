@@ -246,6 +246,12 @@ const routes: RouteRecordRaw[] = [
                 meta: { appTab: 'app-more' },
             },
             {
+                path: 'uploads/record',
+                name: 'app-record-upload',
+                component: () => import('pages/PowerSyncRecordUploadPage.vue'),
+                meta: { fullscreen: true },
+            },
+            {
                 path: 'status',
                 name: 'power-sync-status',
                 component: () => import('pages/PowerSyncStatusPage.vue'),

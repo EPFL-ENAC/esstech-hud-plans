@@ -1,7 +1,11 @@
 <template>
     <q-layout view="hhh Lpr lFf" class="app-layout">
         <q-page-container>
-            <q-banner v-if="startupFailed" class="bg-red-1 text-negative q-ma-md" role="alert">
+            <q-banner
+                v-if="startupFailed && (!fullscreen || !hasDatabase)"
+                class="bg-red-1 text-negative q-ma-md"
+                role="alert"
+            >
                 {{ t('powerSync.startupFailed') }}
             </q-banner>
             <router-view v-if="hasDatabase" v-slot="{ Component }">
@@ -14,7 +18,7 @@
             </router-view>
         </q-page-container>
 
-        <q-footer v-if="$q.screen.lt.md" bordered class="bg-white footer-tabs">
+        <q-footer v-if="!fullscreen && $q.screen.lt.md" bordered class="bg-white footer-tabs">
             <q-tabs
                 :model-value="activeTab"
                 no-caps
@@ -34,7 +38,14 @@
             </q-tabs>
         </q-footer>
 
-        <q-drawer side="left" show-if-above :breakpoint="1024" bordered :width="220">
+        <q-drawer
+            v-if="!fullscreen"
+            side="left"
+            show-if-above
+            :breakpoint="1024"
+            bordered
+            :width="220"
+        >
             <div class="q-pa-md text-subtitle2 text-weight-medium text-grey-8">
                 {{ t('navigation.title') }}
             </div>
@@ -56,6 +67,7 @@
         </q-drawer>
 
         <div
+            v-if="!fullscreen"
             class="detail-drawer-scrim"
             :class="{ 'detail-drawer-scrim--open': detailOpen }"
             aria-hidden="true"
@@ -66,6 +78,7 @@
         ></div>
 
         <q-drawer
+            v-if="!fullscreen"
             :model-value="detailOpen"
             side="right"
             overlay
@@ -118,6 +131,7 @@ const tabs = [
     { name: 'app-more', icon: 'more_horiz', label: 'navigation.more' },
 ] as const;
 const drawerBackground = ref<'app-home' | 'app-library' | 'app-library-map'>('app-library');
+const fullscreen = computed(() => route.meta.fullscreen === true);
 const showHomeBehindDrawer = computed(
     () => route.meta.drawer === true && drawerBackground.value === 'app-home',
 );
