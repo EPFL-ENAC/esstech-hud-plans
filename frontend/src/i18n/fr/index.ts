@@ -98,6 +98,7 @@ export default {
         loading: 'Chargement des envois…',
         refreshing: 'Actualisation des envois…',
         loadFailed: 'Impossible de charger vos envois.',
+        scheduleFailed: 'Impossible de mettre cet envoi en file d’attente. Réessayez.',
         refreshFailed:
             'Impossible d’actualiser vos envois. Les envois déjà chargés restent affichés ci-dessous.',
         empty: 'Aucun envoi pour le moment.',
@@ -137,6 +138,7 @@ export default {
                 'Votre envoi est terminé, mais la liste des envois n’a pas pu être ouverte. Utilisez Voir les envois pour réessayer.',
         },
         status: {
+            queued: 'En file d’attente',
             pending: 'En attente',
             uploaded: 'Envoyé',
             failed: 'Échec',

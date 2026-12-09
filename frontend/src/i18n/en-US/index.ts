@@ -94,6 +94,7 @@ export default {
         loading: 'Loading uploads…',
         refreshing: 'Refreshing uploads…',
         loadFailed: 'Could not load your uploads.',
+        scheduleFailed: 'Could not queue this upload. Try again.',
         refreshFailed: 'Could not refresh your uploads. Previously loaded uploads are shown below.',
         empty: 'No uploads yet.',
         emptyPage: 'No uploads on this page. Try a previous page.',
@@ -130,6 +131,7 @@ export default {
                 'Your upload completed, but the uploads list could not be opened. Use View uploads to try again.',
         },
         status: {
+            queued: 'Queued',
             pending: 'Pending',
             uploaded: 'Uploaded',
             failed: 'Failed',

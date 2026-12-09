@@ -2,6 +2,18 @@
     <q-page class="bg-white text-dark q-pb-xl" style="padding-top: 64px">
         <page-header :title="t('uploads.title')" :back-fallback="{ name: 'app-more' }" />
 
+        <div class="q-px-md q-pt-md">
+            <file-picker-button
+                :model-value="null"
+                accept="video/*"
+                :disable="isScheduling"
+                @update:model-value="onFileSelected"
+            />
+            <p v-if="scheduleError" class="text-negative q-mt-sm q-mb-none" role="alert">
+                {{ t('uploads.scheduleFailed') }}
+            </p>
+        </div>
+
         <section :aria-label="t('uploads.title')" class="q-pt-md">
             <power-sync-query-state
                 class="uploads-query"
@@ -43,39 +55,47 @@
 </template>
 
 <script setup lang="ts">
-import { useStatus } from '@powersync/vue';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import FilePickerButton from 'src/components/FilePickerButton.vue';
 import PageHeader from 'src/components/PageHeader.vue';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
 import UploadListRow from 'src/components/UploadListRow.vue';
-import { useSyncedUploads } from 'src/queries/syncedUploads';
+import { useScheduleUploadMutation } from 'src/mutations/scheduledUploads';
+import { useAllUploads } from 'src/queries/syncedUploads';
 
 const { t } = useI18n();
-const syncStatus = useStatus();
 const page = ref(1);
 const pageSize = 20;
 const {
     uploads,
     total,
     isLoading: isQueryLoading,
-    error: queryError,
-} = useSyncedUploads(() => ({
+    error,
+} = useAllUploads(() => ({
     limit: pageSize,
     offset: (page.value - 1) * pageSize,
 }));
-
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+const pageCount = computed<number>((previous = 1) =>
+    isQueryLoading.value || error.value ? previous : Math.max(1, Math.ceil(total.value / pageSize)),
+);
 const isLoading = computed(
     () => isQueryLoading.value || (total.value > 0 && uploads.value.length === 0),
-);
-const error = computed(
-    () => queryError.value ?? (isQueryLoading.value ? syncStatus.value.downloadError : undefined),
 );
 
 watch(pageCount, (lastPage) => {
     page.value = Math.min(page.value, lastPage);
 });
+
+const {
+    mutate: scheduleUpload,
+    isLoading: isScheduling,
+    error: scheduleError,
+} = useScheduleUploadMutation();
+
+function onFileSelected(file: File | null): void {
+    if (file && !isScheduling.value) scheduleUpload(file);
+}
 </script>
 
 <style scoped>

@@ -98,6 +98,7 @@ export default {
         loading: 'Cargando archivos…',
         refreshing: 'Actualizando archivos…',
         loadFailed: 'No se pudieron cargar tus archivos.',
+        scheduleFailed: 'No se pudo poner el archivo en cola. Inténtalo de nuevo.',
         refreshFailed:
             'No se pudieron actualizar tus archivos. Los archivos ya cargados se muestran abajo.',
         empty: 'Aún no hay archivos subidos.',
@@ -136,6 +137,7 @@ export default {
                 'La subida ha terminado, pero no se pudo abrir la lista de archivos. Usa Ver archivos para reintentar.',
         },
         status: {
+            queued: 'En cola',
             pending: 'Pendiente',
             uploaded: 'Subido',
             failed: 'Fallido',

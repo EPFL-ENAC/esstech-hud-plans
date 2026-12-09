@@ -35,11 +35,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { UploadStatus, UserUpload } from 'src/lib/uploads';
 import { formatFileSize } from 'src/lib/utils/formatFileSize';
+import type { UploadListEntry } from 'src/queries/syncedUploads';
 
 defineProps<{
-    upload: UserUpload;
+    upload: UploadListEntry;
     clickable?: boolean;
 }>();
 
@@ -48,7 +48,8 @@ defineSlots<{
 }>();
 
 const { t, locale } = useI18n();
-const statusColors: Record<UploadStatus, string> = {
+const statusColors: Record<UploadListEntry['status'], string> = {
+    queued: 'grey-7',
     pending: 'grey-7',
     uploaded: 'positive',
     failed: 'negative',
@@ -71,7 +72,7 @@ function formatDate(value: string): string {
     return dateFormatter.value.format(new Date(value));
 }
 
-function uploadStatusLabel(upload: UserUpload): string {
+function uploadStatusLabel(upload: UploadListEntry): string {
     if (upload.status !== 'pending') return t(`uploads.status.${upload.status}`);
 
     const ratio = upload.size_bytes > 0 ? upload.uploaded_bytes / upload.size_bytes : 0;
