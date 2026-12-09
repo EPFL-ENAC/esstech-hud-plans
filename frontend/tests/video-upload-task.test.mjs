@@ -549,6 +549,32 @@ for (const direct of [true, false]) {
     });
 }
 
+test('real Tus resumes by ID without lifecycle callbacks', async (t) => {
+    const uploadUrl = new URL(uploadPath, tusEndpoint).href;
+    const transport = await realTransport(t, async (request) => {
+        assert.equal(request.url, uploadUrl);
+        if (request.method === 'HEAD') {
+            return tusResponse(200, { 'Upload-Offset': '2', 'Upload-Length': '5' });
+        }
+        assert.equal(request.method, 'PATCH');
+        assert.equal(await request.body.text(), 'deo');
+        return tusResponse(204, { 'Upload-Offset': '5' });
+    });
+
+    const result = await transport.uploadVideoTus(new File(['video'], 'clip.mp4'), {
+        ownerId: 'owner',
+        uploadId,
+        uploadUrl: null,
+        signal: new AbortController().signal,
+    });
+
+    assert.deepEqual(result, { uploadId, uploadUrl, resumed: true });
+    assert.deepEqual(
+        transport.requests.map(({ method }) => method),
+        ['HEAD', 'PATCH'],
+    );
+});
+
 test('real Tus never replaces a missing pinned upload or uses URL storage', async (t) => {
     for (const status of [404, 410]) {
         const transport = await realTransport(t, () => tusResponse(status));

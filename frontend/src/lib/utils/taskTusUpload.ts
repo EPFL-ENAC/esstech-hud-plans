@@ -23,9 +23,9 @@ export interface TaskTusUploadOptions {
     uploadId: string;
     uploadUrl: string | null;
     signal: AbortSignal;
-    onCheckpoint: (remote: RemoteUpload) => Promise<void>;
-    onProgress: (progress: FetchProgress) => void;
-    onUploadAvailable: (upload: TusUploadResult) => void;
+    onCheckpoint?: (remote: RemoteUpload) => Promise<void>;
+    onProgress?: (progress: FetchProgress) => void;
+    onUploadAvailable?: (upload: TusUploadResult) => void;
 }
 
 export async function uploadVideoTus(
@@ -133,7 +133,7 @@ export async function uploadVideoTus(
                     const location =
                         method === 'POST' ? response.getHeader('Location') : request.getURL();
                     const url = requireTusUploadLocation(location, uploadId, request.getURL());
-                    await onCheckpoint({ uploadId, uploadUrl: url });
+                    await onCheckpoint?.({ uploadId, uploadUrl: url });
                     registered = true;
                 } catch (error) {
                     // Settle with the original persistence error, not Tus's wrapper.
@@ -150,14 +150,14 @@ export async function uploadVideoTus(
 
                     // Tus must not create a replacement if resuming fails.
                     upload.options.endpoint = null;
-                    onUploadAvailable(result);
+                    onUploadAvailable?.(result);
                 } catch (error) {
                     void fail(error);
                 }
             },
             onProgress: (loaded, total) => {
                 if (!isActive()) return;
-                onProgress({ loaded, total });
+                onProgress?.({ loaded, total });
             },
             onSuccess: () => {
                 if (!isActive()) return;

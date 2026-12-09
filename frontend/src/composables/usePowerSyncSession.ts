@@ -2,7 +2,10 @@ import { providePowerSync } from '@powersync/vue';
 import type { PowerSyncDatabase } from '@powersync/web';
 import { onBeforeUnmount, onMounted, readonly, ref } from 'vue';
 import { useAuthentication } from 'src/composables/useAuthentication';
+import { FilesRegistry } from 'src/lib/filesRegistry';
 import { Connector, openPowerSync } from 'src/lib/powersync';
+import { UploaderService } from 'src/lib/uploaderService';
+import { useUploadManager } from 'src/stores/uploadManager';
 
 interface PowerSyncSessionOptions {
     onSessionEnd: (nextOwnerId: string | null) => void;
@@ -13,10 +16,12 @@ export function usePowerSyncSessionAndProvide({
     onSessionEnd,
     onUploadRejected,
 }: PowerSyncSessionOptions) {
+    const uploadManager = useUploadManager();
     const lifetime = new AbortController();
     const hasDatabase = ref(false);
     const startupFailed = ref(false);
     let db: PowerSyncDatabase | null = null;
+    let detachUploads: (() => void) | undefined;
 
     const auth = useAuthentication({
         onChange(current) {
@@ -38,6 +43,9 @@ export function usePowerSyncSessionAndProvide({
 
         if (db) {
             providePowerSync(db);
+            detachUploads = uploadManager.attach(
+                new UploaderService(db, ownerId, new FilesRegistry()),
+            );
             hasDatabase.value = true;
         }
     }
@@ -61,6 +69,7 @@ export function usePowerSyncSessionAndProvide({
         if (lifetime.signal.aborted) return;
 
         lifetime.abort();
+        detachUploads?.();
         hasDatabase.value = false;
         void db?.close().catch(() => console.error('Could not close PowerSync'));
     }
