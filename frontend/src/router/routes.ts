@@ -1,7 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router';
 
 const powerSyncLibrary = () => import('pages/PowerSyncLibraryPage.vue');
-const powerSyncPlaceholder = () => import('pages/PowerSyncPlaceholderPage.vue');
 
 const routes: RouteRecordRaw[] = [
     {
@@ -119,6 +118,12 @@ const routes: RouteRecordRaw[] = [
                     default: () => import('components/BackgroundPage.vue'),
                     detail: () => import('pages/ReconstructionPlanPage.vue'),
                 },
+                props: {
+                    detail: ({ params }) => ({
+                        buildingId: String(params.buildingId),
+                        reconstructionId: String(params.reconstructionId),
+                    }),
+                },
             },
             {
                 path: 'building/:id/plan/2d',
@@ -126,6 +131,13 @@ const routes: RouteRecordRaw[] = [
                 components: {
                     default: () => import('components/BackgroundPage.vue'),
                     detail: () => import('pages/Plan2DPage.vue'),
+                },
+                props: {
+                    detail: ({ params, query }) => ({
+                        buildingId: String(params.id),
+                        reconstructionId:
+                            typeof query.reconstruction === 'string' ? query.reconstruction : '',
+                    }),
                 },
             },
             {
@@ -215,15 +227,39 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'building/:id/reconstruction/:reconstructionId/plan/2d',
                 name: 'app-building-plan-2d',
-                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
-                props: { detail: { titleKey: 'plans.twoDimensional', back: true } },
+                components: {
+                    default: powerSyncLibrary,
+                    detail: () => import('pages/Plan2DPage.vue'),
+                },
+                props: {
+                    detail: ({ params }) => ({
+                        buildingId: String(params.id),
+                        reconstructionId: String(params.reconstructionId),
+                        backFallback: {
+                            name: 'app-building',
+                            params: { id: String(params.id) },
+                        },
+                    }),
+                },
                 meta: { appTab: 'app-library', drawer: true },
             },
             {
                 path: 'building/:id/reconstruction/:reconstructionId/plan/3d',
                 name: 'app-building-plan-3d',
-                components: { default: powerSyncLibrary, detail: powerSyncPlaceholder },
-                props: { detail: { titleKey: 'plans.threeDimensional', back: true } },
+                components: {
+                    default: powerSyncLibrary,
+                    detail: () => import('pages/ReconstructionPlanPage.vue'),
+                },
+                props: {
+                    detail: ({ params }) => ({
+                        buildingId: String(params.id),
+                        reconstructionId: String(params.reconstructionId),
+                        backFallback: {
+                            name: 'app-building',
+                            params: { id: String(params.id) },
+                        },
+                    }),
+                },
                 meta: { appTab: 'app-library', drawer: true },
             },
             {

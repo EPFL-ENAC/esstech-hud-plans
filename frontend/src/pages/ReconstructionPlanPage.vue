@@ -4,7 +4,7 @@
         style="padding-top: 64px"
         :aria-busy="showSplat && rendering"
     >
-        <page-header :title="t('plans.threeDimensional')" />
+        <page-header :title="t('plans.threeDimensional')" :back-fallback="backFallback ?? null" />
         <h2 class="text-h6 text-weight-bold q-mt-none">
             {{ t('reconstructions.named', { id: reconstructionId.slice(0, 8) }) }}
         </h2>
@@ -78,13 +78,19 @@
 
 <script setup lang="ts">
 import QueryStateSwitcher from 'src/components/QueryStateSwitcher.vue';
-import { computed, defineAsyncComponent, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, defineAsyncComponent, ref, toRef, watch } from 'vue';
+import type { RouteLocationRaw } from 'vue-router';
 import PageHeader from 'src/components/PageHeader.vue';
 import { ApiError } from 'src/lib/buildings';
 import { useReconstructionSplatQuery } from 'src/queries/reconstructions';
 import SplatDownloadProgress from 'src/components/SplatDownloadProgress.vue';
 import { useI18n } from 'vue-i18n';
+
+const props = defineProps<{
+    buildingId: string;
+    reconstructionId: string;
+    backFallback?: RouteLocationRaw;
+}>();
 
 const { t } = useI18n();
 
@@ -95,13 +101,8 @@ const SplatRenderer = defineAsyncComponent({
         fail();
     },
 });
-const route = useRoute();
-const buildingId = computed(() =>
-    typeof route.params.buildingId === 'string' ? route.params.buildingId : '',
-);
-const reconstructionId = computed(() =>
-    typeof route.params.reconstructionId === 'string' ? route.params.reconstructionId : '',
-);
+const buildingId = toRef(props, 'buildingId');
+const reconstructionId = toRef(props, 'reconstructionId');
 const { data, error, state, asyncStatus, refetch } = useReconstructionSplatQuery(
     buildingId,
     reconstructionId,

@@ -3,7 +3,7 @@
         class="bg-white text-dark q-px-md q-py-md"
         style="padding-top: 64px; display: flex; flex-direction: column"
     >
-        <page-header :title="t('plans.building2dTitle')" />
+        <page-header :title="t('plans.building2dTitle')" :back-fallback="backFallback ?? null" />
 
         <div
             class="row justify-center q-gutter-x-xl q-py-sm"
@@ -57,13 +57,19 @@
 
 <script setup lang="ts">
 import QueryStateSwitcher from 'src/components/QueryStateSwitcher.vue';
-import { computed, defineAsyncComponent, reactive, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, defineAsyncComponent, reactive, ref, toRef } from 'vue';
+import type { RouteLocationRaw } from 'vue-router';
 import PageHeader from 'src/components/PageHeader.vue';
 import { ApiError } from 'src/lib/buildings';
 import { useReconstructionPointCloudQuery } from 'src/queries/reconstructions';
 import SplatDownloadProgress from 'src/components/SplatDownloadProgress.vue';
 import { useI18n } from 'vue-i18n';
+
+const props = defineProps<{
+    buildingId: string;
+    reconstructionId: string;
+    backFallback?: RouteLocationRaw;
+}>();
 
 const { t } = useI18n();
 
@@ -71,11 +77,8 @@ const PlanPointCloudViewer = defineAsyncComponent(
     () => import('src/components/PlanPointCloudViewer.vue'),
 );
 
-const route = useRoute();
-const buildingId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''));
-const reconstructionId = computed(() =>
-    typeof route.query.reconstruction === 'string' ? route.query.reconstruction : '',
-);
+const buildingId = toRef(props, 'buildingId');
+const reconstructionId = toRef(props, 'reconstructionId');
 const pointCloudQuery = reactive(useReconstructionPointCloudQuery(buildingId, reconstructionId));
 
 const showPointCloud = computed(
