@@ -20,6 +20,13 @@
                 {{ t('reconstructions.fromUpload.unavailable') }}
             </p>
         </power-sync-query-state>
+
+        <power-sync-reconstruction-form
+            v-if="formUploadId"
+            :key="formUploadId"
+            :initial-building-id="buildingId"
+            class="q-mt-lg"
+        />
     </q-page>
 </template>
 
@@ -29,6 +36,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, type RouteLocationRaw } from 'vue-router';
 import PageHeader from 'src/components/PageHeader.vue';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
+import PowerSyncReconstructionForm from 'src/components/PowerSyncReconstructionForm.vue';
 import UploadListRow from 'src/components/UploadListRow.vue';
 import { useUpload } from 'src/queries/syncedUploads';
 
@@ -37,6 +45,17 @@ const { t } = useI18n();
 const route = useRoute();
 
 const { upload, isLoading, error } = useUpload(() => props.uploadId);
+const buildingId = computed(() => {
+    const value = route.query.buildingId;
+    return typeof value === 'string' && value !== '' ? value : null;
+});
+
+// The queue row can disappear before its synced row arrives.
+const formUploadId = computed<string | undefined>((previousId) => {
+    const uploadId = props.uploadId;
+    return upload.value?.id === uploadId || previousId === uploadId ? uploadId : undefined;
+});
+
 const pickerRoute = computed<RouteLocationRaw>(() => ({
     name: 'app-capture',
     query: { buildingId: route.query.buildingId },
