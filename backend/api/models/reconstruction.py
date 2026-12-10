@@ -12,7 +12,6 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
-    ForeignKey,
     Index,
     String,
     Uuid,
@@ -121,16 +120,7 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
     )
     upload_id: UUID | None = Field(
         default=None,
-        sa_column=Column(
-            Uuid,
-            ForeignKey(
-                "user_uploads.id",
-                name="fk_reconstructions_upload_id",
-                ondelete="SET NULL",
-            ),
-            nullable=True,
-            index=True,
-        ),
+        sa_column=Column(Uuid, nullable=True, index=True),
     )
     prefect_workflow_id: UUID | None = Field(default=None, index=True, unique=True)
     status: ReconstructionStatus = Field(

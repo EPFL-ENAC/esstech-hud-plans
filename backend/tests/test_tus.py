@@ -3,6 +3,7 @@ import json
 import os
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -26,10 +27,11 @@ from api.lib.workflows import splat_generation as splat_workflow
 from api.lib.workflows import tus_cleanup
 from api.models.auth import AuthenticatedUser
 from api.models.building import Building
+from api.models.reconstruction import Reconstruction, ReconstructionStatus
 from api.models.uploads import UploadStatus, UserUploads
 from api.models.user import User, utc_now
 from api.services.auth import require_user
-from api.services.uploads import UserUploadsService
+from api.services.uploads import UploadConflictError, UserUploadsService
 from api.views import buildings as building_views
 from api.views import reconstructions as reconstruction_views
 from api.views import tus as tus_views
@@ -331,6 +333,7 @@ def tus_api(
         workflow_common, "WORKFLOW_DATA_DIRECTORY", tmp_path / "workflows"
     )
     monkeypatch.setattr(config, "TUSD_UPLOAD_DIR", str(tus_dir))
+    monkeypatch.setattr(config, "TUSD_HOOK_SECRET", "test-hook-secret")
 
     async def prepare_database() -> None:
         async with engine.begin() as connection:
@@ -365,6 +368,7 @@ def tus_api(
 
     app = FastAPI()
     app.state.upload_database = engine
+    app.include_router(tus_views.router, prefix="/tus")
     app.include_router(building_views.router, prefix="/buildings")
     app.include_router(
         reconstruction_views.router,
@@ -378,6 +382,7 @@ def tus_api(
     )
 
     with TestClient(app) as client:
+        client.headers[TUS_HOOK_SECRET_HEADER] = "test-hook-secret"
         yield client, BUILDING_ID, tus_dir
 
     asyncio.run(engine.dispose())
@@ -412,6 +417,149 @@ def _register_tus_upload(
             await session.commit()
 
     asyncio.run(register())
+
+
+@pytest.mark.parametrize("submit_at", ["before_registration", "pending", "uploaded"])
+def test_put_reconstruction_schedules_once_through_tus_hooks(
+    monkeypatch: pytest.MonkeyPatch,
+    tus_api: tuple[TestClient, UUID, Path],
+    submit_at: str,
+) -> None:
+    client, building_id, tus_dir = tus_api
+    monkeypatch.setattr(tus_views, "authenticate_user", _accept_any_token([]))
+    schedule = AsyncMock(return_value=WORKFLOW_ID)
+    monkeypatch.setattr(
+        splat_workflow, "schedule_splat_generation_from_upload", schedule
+    )
+    reconstruction_id = uuid4()
+    url = f"/buildings/{building_id}/reconstructions/{reconstruction_id}"
+    payload = {"upload_id": str(UPLOAD_ID)}
+
+    if submit_at == "before_registration":
+        response = client.put(url, json=payload)
+        assert response.status_code == 202
+        assert response.json()["status"] == "waiting_for_upload"
+        assert response.json()["upload_id"] == str(UPLOAD_ID)
+        assert _read_hook_upload(client) is None
+        assert client.put(url, json=payload).json() == response.json()
+
+    creation = client.post("/tus/hooks", json=_hook_payload())
+    assert creation.json() == {"ChangeFileInfo": {"ID": UPLOAD_ID.hex}}
+    if submit_at == "pending":
+        response = client.put(url, json=payload)
+        assert response.status_code == 202
+        assert response.json()["status"] == "waiting_for_upload"
+    schedule.assert_not_awaited()
+
+    _make_tus_upload(tus_dir, UPLOAD_ID.hex)
+    completion = _hook_payload(hook_type="pre-finish")
+    assert client.post("/tus/hooks", json=completion).status_code == 200
+    if submit_at != "uploaded":
+        assert client.get(url).json()["status"] == "scheduled"
+
+    response = client.put(url, json=payload)
+    assert response.status_code == 202
+    assert response.json()["id"] == str(reconstruction_id)
+    assert response.json()["status"] == "scheduled"
+    assert response.json()["prefect_workflow_id"] == str(WORKFLOW_ID)
+    assert client.put(url, json={"upload_id": str(uuid4())}).status_code == 409
+    assert client.post("/tus/hooks", json=completion).status_code == 200
+    assert client.get(f"/buildings/{building_id}/reconstructions").json()["items"] == [
+        response.json()
+    ]
+    schedule.assert_awaited_once()
+
+
+@pytest.mark.parametrize("expire", [False, True])
+def test_put_reconstruction_ignores_later_foreign_upload(
+    monkeypatch: pytest.MonkeyPatch,
+    tus_api: tuple[TestClient, UUID, Path],
+    expire: bool,
+) -> None:
+    client, building_id, tus_dir = tus_api
+    assert isinstance(client.app, FastAPI)
+    engine = client.app.state.upload_database
+    schedule = AsyncMock(return_value=WORKFLOW_ID)
+    monkeypatch.setattr(
+        splat_workflow, "schedule_splat_generation_from_upload", schedule
+    )
+    url = f"/buildings/{building_id}/reconstructions/{uuid4()}"
+    payload = {"upload_id": str(UPLOAD_ID)}
+    response = client.put(url, json=payload)
+    assert response.status_code == 202
+    waiting = response.json()
+
+    _register_tus_upload(
+        client,
+        UPLOAD_ID.hex,
+        status=UploadStatus.PENDING,
+        user_id=uuid4(),
+    )
+    other_url = f"/buildings/{building_id}/reconstructions/{uuid4()}"
+    assert client.put(other_url, json=payload).status_code == 404
+
+    async def finish_or_expire_foreign_upload() -> None:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            uploads = UserUploadsService(session)
+            if expire:
+                assert await uploads.expire_abandoned_uploads(
+                    now=utc_now() + timedelta(days=2),
+                    retention_days=1,
+                ) == [UPLOAD_ID]
+            else:
+                _make_tus_upload(tus_dir, UPLOAD_ID.hex)
+                await uploads.complete(UPLOAD_ID)
+                await uploads.delete(UPLOAD_ID)
+
+    asyncio.run(finish_or_expire_foreign_upload())
+    assert client.put(url, json=payload).json() == waiting
+    schedule.assert_not_awaited()
+
+
+def test_put_reconstruction_replays_after_source_hard_delete(
+    tus_api: tuple[TestClient, UUID, Path],
+) -> None:
+    client, building_id, tus_dir = tus_api
+    assert isinstance(client.app, FastAPI)
+    engine = client.app.state.upload_database
+    reconstruction_id = uuid4()
+    deleted_id = uuid4()
+    url = f"/buildings/{building_id}/reconstructions/{reconstruction_id}"
+    payload = {"upload_id": str(UPLOAD_ID)}
+    _make_tus_upload(tus_dir, UPLOAD_ID.hex)
+    _register_tus_upload(client, UPLOAD_ID.hex)
+    response = client.put(url, json=payload)
+    assert response.status_code == 202
+    assert response.json()["status"] == "scheduled"
+
+    async def delete_upload() -> None:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            waiting = Reconstruction(
+                id=deleted_id,
+                building_id=building_id,
+                upload_id=UPLOAD_ID,
+                status=ReconstructionStatus.WAITING_FOR_UPLOAD,
+                settings={},
+            )
+            session.add(waiting)
+            await session.commit()
+            uploads = UserUploadsService(session)
+            with pytest.raises(UploadConflictError, match="waiting"):
+                await uploads.delete(UPLOAD_ID)
+
+            waiting = await session.get(Reconstruction, deleted_id)
+            assert waiting is not None
+            waiting.deleted_at = utc_now()
+            await session.commit()
+            await uploads.delete(UPLOAD_ID)
+            await session.refresh(waiting)
+            assert waiting.upload_id is None
+            assert await session.get(UserUploads, UPLOAD_ID) is None
+
+    asyncio.run(delete_upload())
+    replay = client.put(url, json=payload)
+    assert replay.status_code == 202
+    assert replay.json() == {**response.json(), "upload_id": None}
 
 
 def test_from_upload_reconstruction_submission_uses_permanent_source(

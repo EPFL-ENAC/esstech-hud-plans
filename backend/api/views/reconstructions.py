@@ -41,6 +41,7 @@ from api.services.reconstructions import (
     ReconstructionCreationError,
     ReconstructionInputNotFoundError,
     ReconstructionNotFoundError,
+    ReconstructionSchedulingError,
     ReconstructionService,
     SortOrder,
 )
@@ -281,6 +282,42 @@ async def create_reconstruction_from_upload(
                 "reconstruction_id": str(exc.reconstruction.id),
             },
         ) from exc
+    except (OSError, SQLAlchemyError) as exc:
+        raise _database_unavailable(exc) from exc
+
+
+@router.put(
+    "/{reconstruction_id}",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=ReconstructionRead,
+)
+async def put_reconstruction_from_upload(
+    building_id: UUID,
+    reconstruction_id: UUID,
+    payload: UploadReconstructionSubmission,
+    current_user: Annotated[User, Depends(require_user)],
+    reconstructions: Annotated[
+        ReconstructionService,
+        Depends(get_reconstruction_service),
+    ],
+) -> Reconstruction:
+    try:
+        return await reconstructions.put_from_upload(
+            reconstruction_id,
+            user_id=current_user.id,
+            building_id=building_id,
+            upload_id=payload.upload_id,
+            settings=payload.settings,
+        )
+    except ReconstructionInputNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ReconstructionNotFoundError as exc:
+        raise HTTPException(404, "Reconstruction not found") from exc
+    except ReconstructionConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ReconstructionSchedulingError as exc:
+        logger.exception("Failed to schedule reconstruction %s", reconstruction_id)
+        return exc.reconstruction
     except (OSError, SQLAlchemyError) as exc:
         raise _database_unavailable(exc) from exc
 

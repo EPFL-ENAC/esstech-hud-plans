@@ -37,8 +37,8 @@ def include_object(
 ) -> bool:
     """Exclude tables owned by Prefect from HUD migration autogeneration."""
 
-    del object_, name, type_
-    return not (reflected and compare_to is None)
+    del object_, name
+    return not (type_ == "table" and reflected and compare_to is None)
 
 
 def configure_context(**kwargs: Any) -> None:

@@ -32,7 +32,7 @@ from api.models.reconstruction import (
     ReconstructionArtifactUpdate,
     ReconstructionStatus,
 )
-from api.models.uploads import UploadStatus, UserUploads
+from api.models.uploads import UploadStatus, UserUploadCreate, UserUploads
 from api.models.user import User
 from api.models.workflows import SplatGenerationWorkflowSettings
 from api.services.auth import require_user
@@ -693,6 +693,80 @@ def test_creation_and_completion_never_miss_dispatch(
                 }
                 async with AsyncSession(state.engine) as checking:
                     saved = await checking.get(Reconstruction, result.id)
+                    assert saved.status == ReconstructionStatus.SCHEDULED
+                registered.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("pause_after_commit", [False, True])
+def test_put_and_late_upload_completion_dispatch_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pause_after_commit: bool,
+) -> None:
+    async def run() -> None:
+        async with database(tmp_path, monkeypatch) as state:
+            upload_id = uuid4()
+            reconstruction_id = uuid4()
+            registered = AsyncMock(return_value=uuid4())
+            monkeypatch.setattr(
+                splat_generation, "schedule_splat_generation_from_upload", registered
+            )
+            paused = asyncio.Event()
+            release = asyncio.Event()
+
+            async def submit(session: AsyncSession) -> Reconstruction:
+                return await ReconstructionService(session).put_from_upload(
+                    reconstruction_id,
+                    user_id=state.user_id,
+                    building_id=state.building_id,
+                    upload_id=upload_id,
+                    settings=SplatGenerationWorkflowSettings(),
+                )
+
+            async with (
+                AsyncSession(state.engine, expire_on_commit=False) as creating,
+                AsyncSession(state.engine, expire_on_commit=False) as completing,
+                AsyncSession(state.engine, expire_on_commit=False) as retrying,
+            ):
+                original_commit = creating.commit
+
+                async def commit_with_pause() -> None:
+                    monkeypatch.setattr(creating, "commit", original_commit)
+                    if pause_after_commit:
+                        await original_commit()
+                    paused.set()
+                    await release.wait()
+                    if not pause_after_commit:
+                        await original_commit()
+
+                monkeypatch.setattr(creating, "commit", commit_with_pause)
+                creation = asyncio.create_task(submit(creating))
+                await asyncio.wait_for(paused.wait(), 5)
+                replay = asyncio.create_task(submit(retrying))
+                try:
+                    video = tmp_path / "video.mp4"
+                    uploads = UserUploadsService(completing)
+                    await uploads.create(
+                        upload_id=upload_id,
+                        user_id=state.user_id,
+                        payload=UserUploadCreate(),
+                        filename=video.name,
+                        size_bytes=video.stat().st_size,
+                        file_path=str(video),
+                    )
+                    await asyncio.wait_for(uploads.complete(upload_id), 5)
+                finally:
+                    release.set()
+                    result, repeated = await asyncio.wait_for(
+                        asyncio.gather(creation, replay), 5
+                    )
+
+                assert result.id == repeated.id == reconstruction_id
+                async with AsyncSession(state.engine) as checking:
+                    saved = await checking.get(Reconstruction, reconstruction_id)
+                    assert saved is not None
                     assert saved.status == ReconstructionStatus.SCHEDULED
                 registered.assert_awaited_once()
 

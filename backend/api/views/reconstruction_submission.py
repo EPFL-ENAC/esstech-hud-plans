@@ -39,7 +39,7 @@ def get_reconstruction_service(
 
 
 class UploadReconstructionSubmission(BaseModel):
-    """Submit a pending or completed user upload."""
+    """Submit a reconstruction with a user upload UUID."""
 
     upload_id: UUID
     settings: SplatGenerationWorkflowSettings = Field(

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -119,39 +120,12 @@ class ReconstructionService:
     ) -> Reconstruction:
         """Add a waiting reconstruction to the caller's transaction."""
 
-        building = await self._session.scalar(
-            select(Building)
-            .where(
-                Building.id == building_id,
-                Building.user_id == user_id,
-                col(Building.deleted_at).is_(None),
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if building is None:
-            raise ReconstructionInputNotFoundError("Building not found")
-
-        upload = await self._session.scalar(
-            select(UserUploads)
-            .where(
-                UserUploads.id == upload_id,
-                UserUploads.user_id == user_id,
-                col(UserUploads.deleted_at).is_(None),
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if upload is None:
-            raise ReconstructionInputNotFoundError("Upload not found")
-        if upload.status not in {UploadStatus.PENDING, UploadStatus.UPLOADED}:
-            raise ReconstructionConflictError("Upload has failed")
-        if upload.status == UploadStatus.UPLOADED:
-            validate_completed_file(Path(upload.file_path), upload.size_bytes)
+        await self._lock_submission_building(building_id, user_id=user_id)
+        await self._validate_submission_upload(upload_id, user_id=user_id)
 
         reconstruction = Reconstruction(
-            building_id=building.id,
-            upload_id=upload.id,
+            building_id=building_id,
+            upload_id=upload_id,
             status=ReconstructionStatus.WAITING_FOR_UPLOAD,
             settings=settings.model_dump(mode="json"),
         )
@@ -159,12 +133,132 @@ class ReconstructionService:
         await self._session.flush()
         return reconstruction
 
-    async def schedule_waiting_for_upload(self, upload_id: UUID) -> None:
+    async def put_from_upload(
+        self,
+        reconstruction_id: UUID,
+        *,
+        user_id: UUID,
+        building_id: UUID,
+        upload_id: UUID,
+        settings: SplatGenerationWorkflowSettings,
+    ) -> Reconstruction:
+        """Accept a client-assigned reconstruction and check its source after commit."""
+
+        submitted_settings = settings.model_dump(mode="json")
+        try:
+            await self._lock_submission_building(building_id, user_id=user_id)
+            existing = await self._session.get(
+                Reconstruction,
+                reconstruction_id,
+                populate_existing=True,
+            )
+            if existing is None:
+                await self._validate_submission_upload(
+                    upload_id,
+                    user_id=user_id,
+                    allow_missing=True,
+                )
+                now = utc_now()
+                statement = (
+                    insert(Reconstruction)
+                    .values(
+                        id=reconstruction_id,
+                        building_id=building_id,
+                        upload_id=upload_id,
+                        settings=submitted_settings,
+                        status=ReconstructionStatus.WAITING_FOR_UPLOAD,
+                        progress=0.0,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    .on_conflict_do_nothing(index_elements=[col(Reconstruction.id)])
+                    .returning(col(Reconstruction.id))
+                )
+                if await self._session.scalar(statement) is None:
+                    existing = await self._session.get(
+                        Reconstruction,
+                        reconstruction_id,
+                        populate_existing=True,
+                    )
+                    if existing is None:
+                        raise ReconstructionNotFoundError
+
+            if existing is not None:
+                if existing.building_id != building_id:
+                    raise ReconstructionNotFoundError
+                if existing.deleted_at is not None:
+                    raise ReconstructionConflictError("Reconstruction has been deleted")
+                # A hard-deleted source leaves a null reference that can still be replayed.
+                if (
+                    existing.upload_id not in (None, upload_id)
+                    or existing.settings != submitted_settings
+                ):
+                    raise ReconstructionConflictError(
+                        "Reconstruction ID is already registered with different input"
+                    )
+
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+
+        return await self.schedule_if_ready(reconstruction_id)
+
+    async def _lock_submission_building(
+        self,
+        building_id: UUID,
+        *,
+        user_id: UUID,
+    ) -> None:
+        owned_id = await self._session.scalar(
+            select(Building.id)
+            .where(
+                Building.id == building_id,
+                Building.user_id == user_id,
+                col(Building.deleted_at).is_(None),
+            )
+            .with_for_update()
+        )
+        if owned_id is None:
+            raise ReconstructionInputNotFoundError("Building not found")
+
+    async def _validate_submission_upload(
+        self,
+        upload_id: UUID,
+        *,
+        user_id: UUID,
+        allow_missing: bool = False,
+    ) -> None:
+        upload = await self._session.scalar(
+            select(UserUploads)
+            .where(UserUploads.id == upload_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if upload is None:
+            if allow_missing:
+                return
+            raise ReconstructionInputNotFoundError("Upload not found")
+        if upload.user_id != user_id or upload.deleted_at is not None:
+            raise ReconstructionInputNotFoundError("Upload not found")
+        if upload.status not in (UploadStatus.PENDING, UploadStatus.UPLOADED):
+            raise ReconstructionConflictError("Upload has failed")
+        if upload.status == UploadStatus.UPLOADED:
+            validate_completed_file(Path(upload.file_path), upload.size_bytes)
+
+    async def schedule_waiting_for_upload(
+        self,
+        upload_id: UUID,
+        *,
+        user_id: UUID,
+    ) -> None:
         """Dispatch waiting rows independently after upload persistence succeeds."""
 
         result = await self._session.exec(
             select(Reconstruction.id)
+            .join(Building, col(Building.id) == col(Reconstruction.building_id))
             .where(
+                Building.user_id == user_id,
                 Reconstruction.upload_id == upload_id,
                 Reconstruction.status == ReconstructionStatus.WAITING_FOR_UPLOAD,
                 col(Reconstruction.deleted_at).is_(None),
@@ -205,13 +299,22 @@ class ReconstructionService:
 
             upload = await self._session.scalar(
                 select(UserUploads)
+                .join(Building, col(Building.user_id) == col(UserUploads.user_id))
                 .where(
+                    Building.id == reconstruction.building_id,
                     UserUploads.id == reconstruction.upload_id,
-                    col(UserUploads.deleted_at).is_(None),
                 )
                 .execution_options(populate_existing=True)
             )
-            if upload is None or upload.status == UploadStatus.FAILED:
+            if upload is None and reconstruction.upload_id is not None:
+                await self._session.commit()
+                return reconstruction
+
+            if (
+                upload is None
+                or upload.deleted_at is not None
+                or upload.status == UploadStatus.FAILED
+            ):
                 reconstruction.status = ReconstructionStatus.FAILED
                 reconstruction.error_message = "Source upload is unavailable"
             elif upload.status == UploadStatus.UPLOADED:
@@ -231,7 +334,6 @@ class ReconstructionService:
                 return reconstruction
 
             reconstruction.updated_at = utc_now()
-            self._session.add(reconstruction)
             await self._session.flush()
             await self._session.refresh(reconstruction)
             await self._session.commit()

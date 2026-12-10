@@ -20,6 +20,7 @@ from api.lib.upload_storage import (
     upload_file_path,
     validate_completed_file,
 )
+from api.models.building import Building
 from api.models.pagination import Page
 from api.models.reconstruction import Reconstruction, ReconstructionStatus
 from api.models.uploads import (
@@ -217,6 +218,7 @@ class UserUploadsService:
             upload.status = UploadStatus.UPLOADED
             if upload.uploaded_at is None:
                 upload.uploaded_at = utc_now()
+            user_id = upload.user_id
             self._session.add(upload)
             await self._session.flush()
             await self._session.refresh(upload)
@@ -232,7 +234,8 @@ class UserUploadsService:
             logger.exception("Could not remove staging files for upload %s", upload_id)
 
         await ReconstructionService(self._session).schedule_waiting_for_upload(
-            upload_id
+            upload_id,
+            user_id=user_id,
         )
         return upload
 
@@ -279,6 +282,11 @@ class UserUploadsService:
                     update(Reconstruction)
                     .where(
                         Reconstruction.upload_id == upload_id,
+                        col(Reconstruction.building_id).in_(
+                            select(Building.id).where(
+                                Building.user_id == upload.user_id
+                            )
+                        ),
                         Reconstruction.status
                         == ReconstructionStatus.WAITING_FOR_UPLOAD,
                         col(Reconstruction.deleted_at).is_(None),
@@ -333,6 +341,18 @@ class UserUploadsService:
             upload = await self._get_for_update(upload_id, include_deleted=True)
             if upload.deleted_at is None:
                 await self._require_deletable(upload)
+
+            owned_building_ids = select(Building.id).where(
+                Building.user_id == upload.user_id
+            )
+            await self._session.exec(
+                update(Reconstruction)
+                .where(
+                    Reconstruction.upload_id == upload.id,
+                    col(Reconstruction.building_id).in_(owned_building_ids),
+                )
+                .values(upload_id=None)
+            )
             await self._session.delete(upload)
             await self._session.commit()
         except BaseException:
@@ -343,7 +363,9 @@ class UserUploadsService:
         self.require_uploaded(upload)
         waiting_id = await self._session.scalar(
             select(Reconstruction.id)
+            .join(Building, col(Building.id) == col(Reconstruction.building_id))
             .where(
+                Building.user_id == upload.user_id,
                 Reconstruction.upload_id == upload.id,
                 Reconstruction.status == ReconstructionStatus.WAITING_FOR_UPLOAD,
                 col(Reconstruction.deleted_at).is_(None),
