@@ -4,7 +4,7 @@
         :recording-disabled="recordingDisabled"
         :error-message="errorMessage"
         @recorded="onRecorded"
-        @discard="openUploads"
+        @discard="openPicker"
     >
         <template #error-actions>
             <q-btn
@@ -19,9 +19,15 @@
                 v-else-if="scheduledId !== undefined"
                 flat
                 no-caps
-                :label="t('uploads.new.viewUploads')"
+                :label="
+                    t(
+                        forReconstruction
+                            ? 'reconstructions.fromUpload.openForm'
+                            : 'uploads.new.viewUploads',
+                    )
+                "
                 :disable="busy"
-                @click="openUploads"
+                @click="openScheduledUpload"
             />
         </template>
     </video-recorder>
@@ -30,12 +36,15 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import VideoRecorder from 'src/components/VideoRecorder.vue';
 import { type RecordedVideo, toCapturedVideo } from 'src/lib/captured-video';
 import { useScheduleUploadMutation } from 'src/mutations/scheduledUploads';
 
+const props = defineProps<{ forReconstruction?: boolean }>();
+
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const {
     mutateAsync: scheduleUpload,
@@ -44,9 +53,9 @@ const {
 } = useScheduleUploadMutation();
 
 const pendingFile = shallowRef<File | null>(null);
-const returning = ref(false);
+const navigating = ref(false);
 const errorMessage = ref('');
-const busy = computed(() => isScheduling.value || returning.value);
+const busy = computed(() => isScheduling.value || navigating.value);
 const recordingDisabled = computed(
     () => pendingFile.value !== null || scheduledId.value !== undefined,
 );
@@ -82,22 +91,55 @@ async function queueRecording(): Promise<void> {
     }
 
     pendingFile.value = null;
-    if (!disposed) await openUploads();
+    if (!disposed) await openScheduledUpload();
 }
 
-async function openUploads(): Promise<void> {
-    if (busy.value) return;
+function openPicker(): Promise<void> {
+    if (props.forReconstruction) {
+        return replaceRoute(
+            {
+                name: 'app-capture',
+                query: { buildingId: route.query.buildingId },
+            },
+            t('reconstructions.fromUpload.pickerNavigationFailed'),
+        );
+    }
 
-    returning.value = true;
+    return replaceRoute({ name: 'app-uploads' }, t('uploads.record.navigationFailed'));
+}
+
+async function openScheduledUpload(): Promise<void> {
+    const uploadId = scheduledId.value;
+    if (uploadId === undefined) return;
+
+    if (!props.forReconstruction) {
+        await openPicker();
+        return;
+    }
+
+    await replaceRoute(
+        {
+            name: 'app-capture-upload',
+            params: { uploadId },
+            query: { buildingId: route.query.buildingId },
+        },
+        t('reconstructions.fromUpload.navigationFailed'),
+    );
+}
+
+async function replaceRoute(destination: RouteLocationRaw, failureMessage: string): Promise<void> {
+    if (busy.value || disposed) return;
+
+    navigating.value = true;
     errorMessage.value = '';
     try {
-        if (await router.replace({ name: 'app-uploads' })) {
-            errorMessage.value = t('uploads.record.navigationFailed');
+        if (await router.replace(destination)) {
+            errorMessage.value = failureMessage;
         }
     } catch {
-        errorMessage.value = t('uploads.record.navigationFailed');
+        errorMessage.value = failureMessage;
     } finally {
-        returning.value = false;
+        navigating.value = false;
     }
 }
 </script>

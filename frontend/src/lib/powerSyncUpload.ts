@@ -2,7 +2,16 @@ import type { CommonPowerSyncDatabase, CrudEntry, UpdateType } from '@powersync/
 
 export type UploadResult = { status: 'applied' } | { status: 'rejected'; messageKey: string };
 
-export type UploadHandler = (entry: CrudEntry, signal: AbortSignal) => Promise<UploadResult>;
+interface RejectedUpload {
+    entry: CrudEntry;
+    messageKey: string;
+}
+
+export type UploadHandler = (
+    entry: CrudEntry,
+    signal: AbortSignal,
+    rejections: readonly RejectedUpload[],
+) => Promise<UploadResult>;
 export type UploadHandlers = ReadonlyMap<string, Partial<Record<UpdateType, UploadHandler>>>;
 
 interface UploadSession {
@@ -29,20 +38,22 @@ export async function uploadNextTransaction(
         return { entry, handler };
     });
 
-    const rejections: string[] = [];
+    const rejections: RejectedUpload[] = [];
 
     // A retry replays the transaction in order. Handlers must be safe to replay.
     for (const { entry, handler } of writes) {
         if (!session.isCurrent()) return;
 
-        const result = await handler(entry, session.signal);
-        if (result.status === 'rejected') rejections.push(result.messageKey);
+        const result = await handler(entry, session.signal, rejections);
+        if (result.status === 'rejected') {
+            rejections.push({ entry, messageKey: result.messageKey });
+        }
     }
 
     if (!session.isCurrent()) return;
     await transaction.complete();
 
-    for (const messageKey of rejections) {
+    for (const messageKey of new Set(rejections.map((rejection) => rejection.messageKey))) {
         if (!session.isCurrent()) return;
         session.onRejected(messageKey);
     }

@@ -17,7 +17,7 @@
                 :model-value="selectedFile"
                 accept="video/*"
                 :disable="busy || localUploadId !== null"
-                @update:model-value="selectFile"
+                @selected="selectFile"
             />
             <q-btn
                 outline
@@ -101,8 +101,8 @@ function openUpload(upload: UserUpload): void {
     void router.push(remoteReconstructionRoute(upload));
 }
 
-function selectFile(file: File | null): void {
-    if (!file || busy.value || localUploadId.value !== null) return;
+function selectFile(file: File): void {
+    if (busy.value || localUploadId.value !== null) return;
     selectedFile.value = file;
     void startUpload(file);
 }

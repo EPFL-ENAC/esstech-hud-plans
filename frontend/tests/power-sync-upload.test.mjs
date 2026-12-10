@@ -75,6 +75,46 @@ test('resolves every handler before dispatching a transaction', async (t) => {
     assert.equal(isQueued(), true);
 });
 
+test('a rejected building PUT skips its dependent reconstruction and notifies once', async (t) => {
+    const building = { table: 'buildings', op: 'PUT', id: 'building-1' };
+    const reconstruction = {
+        table: 'reconstructions',
+        op: 'PUT',
+        id: 'reconstruction-1',
+        opData: { building_id: building.id, upload_id: 'upload-1', settings: '{}' },
+    };
+    const { upload, events, isQueued } = await setup(t, [building, reconstruction]);
+    const { uploadReconstructionPut } = await importTypeScript(
+        t,
+        'src/lib/syncedReconstructionWrites.ts',
+        {
+            '@powersync/web': { UpdateType: { PUT: 'PUT' } },
+            'src/lib/api': {
+                ApiError: class extends Error {},
+                requestJson() {
+                    assert.fail('The dependent PUT must not be sent');
+                },
+            },
+        },
+    );
+    await upload(
+        new Map([
+            [
+                'buildings',
+                {
+                    PUT: async () => ({
+                        status: 'rejected',
+                        messageKey: 'buildings.errors.unavailable',
+                    }),
+                },
+            ],
+            ['reconstructions', { PUT: uploadReconstructionPut }],
+        ]),
+    );
+    assert.deepEqual(events, ['complete', 'buildings.errors.unavailable']);
+    assert.equal(isQueued(), false);
+});
+
 test('retains a failed transaction and replays its entries in order', async (t) => {
     const { upload, events, isQueued } = await setup(t, [buildingPatch, notePut]);
     let fail = true;

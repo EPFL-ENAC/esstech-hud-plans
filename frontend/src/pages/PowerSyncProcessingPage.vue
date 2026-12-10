@@ -14,7 +14,15 @@
                 </div>
             </template>
 
-            <reconstruction-progress v-if="reconstruction" :reconstruction="reconstruction">
+            <q-banner
+                v-if="status === 'queued'"
+                rounded
+                class="bg-secondary text-primary"
+                role="status"
+            >
+                {{ t('reconstructions.queued') }}
+            </q-banner>
+            <reconstruction-progress v-else-if="reconstruction" :reconstruction="reconstruction">
                 <template #status="{ percentage }">{{ statusLabel(percentage) }}</template>
                 <template #actions>
                     <q-btn
@@ -67,7 +75,9 @@ const error = computed(
 );
 
 const status = computed(() => reconstruction.value?.status);
-const canCancel = computed(() => isReconstructionProcessing(status.value));
+const canCancel = computed(
+    () => status.value !== 'queued' && isReconstructionProcessing(status.value),
+);
 
 // TODO: display current step (currently a separate /current-step endpoint).
 function statusLabel(percentage: number): string {

@@ -11,7 +11,8 @@ import {
 import { requestJson } from 'src/lib/api';
 import { getAuthSubject, isAuthenticated } from 'src/lib/auth';
 import { uploadNextTransaction, type UploadHandlers } from 'src/lib/powerSyncUpload';
-import { uploadBuildingPatch } from 'src/lib/syncedBuildingWrites';
+import { uploadBuildingPatch, uploadBuildingPut } from 'src/lib/syncedBuildingWrites';
+import { uploadReconstructionPut } from 'src/lib/syncedReconstructionWrites';
 
 const schema = new Schema({
     buildings: new Table(
@@ -69,7 +70,14 @@ const schema = new Schema({
 });
 
 const uploadHandlers: UploadHandlers = new Map([
-    ['buildings', { [UpdateType.PATCH]: uploadBuildingPatch }],
+    [
+        'buildings',
+        {
+            [UpdateType.PUT]: uploadBuildingPut,
+            [UpdateType.PATCH]: uploadBuildingPatch,
+        },
+    ],
+    ['reconstructions', { [UpdateType.PUT]: uploadReconstructionPut }],
 ]);
 
 export class Connector implements PowerSyncBackendConnector {

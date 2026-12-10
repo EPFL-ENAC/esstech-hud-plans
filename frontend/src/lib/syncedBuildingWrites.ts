@@ -1,4 +1,5 @@
 import type { CommonPowerSyncDatabase, CrudEntry } from '@powersync/web';
+import { requestJson } from 'src/lib/api';
 import {
     ApiError,
     isValidBuildingCreate,
@@ -84,6 +85,31 @@ export async function uploadBuildingPatch(
         return { status: 'applied' };
     } catch (error) {
         if (error instanceof ApiError && error.status === 404) {
+            return { status: 'rejected', messageKey: 'buildings.errors.unavailable' };
+        }
+        if (error instanceof ApiError && error.status === 422) {
+            return { status: 'rejected', messageKey: 'buildings.errors.invalidDetails' };
+        }
+        throw error;
+    }
+}
+
+export async function uploadBuildingPut(
+    entry: CrudEntry,
+    signal: AbortSignal,
+): Promise<UploadResult> {
+    const { name, address, latitude, longitude } = entry.opData as BuildingCreate;
+
+    try {
+        await requestJson(`/buildings/${encodeURIComponent(entry.id)}`, {
+            method: 'PUT',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, address, latitude, longitude }),
+        });
+        return { status: 'applied' };
+    } catch (error) {
+        if (error instanceof ApiError && [404, 409].includes(error.status)) {
             return { status: 'rejected', messageKey: 'buildings.errors.unavailable' };
         }
         if (error instanceof ApiError && error.status === 422) {

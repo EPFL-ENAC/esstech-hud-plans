@@ -406,6 +406,7 @@ export default {
         pagination: 'Paginación de las reconstrucciones',
         noReconstruction: 'Aún no hay ninguna reconstrucción',
         status: {
+            queued: 'En cola',
             waiting_for_upload: 'Esperando la subida',
             preparing: 'Preparando',
             scheduled: 'Programada',

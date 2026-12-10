@@ -260,9 +260,9 @@ async function testPowerSyncRecordUpload() {
         const recordButton = page.locator('.record-btn-rec');
         const uploads = page.locator('.uploads-list').getByRole('listitem');
 
-        async function startRecording() {
+        async function startRecording(recorderPath = '/app/uploads/record') {
             await page.getByRole('link', { name: captions.en.action, exact: true }).click();
-            await page.waitForURL('**/#/app/uploads/record');
+            await page.waitForURL((url) => url.hash === `#${recorderPath}`);
             await recordButton.click();
             await page.getByRole('timer').waitFor();
             assert.equal(
@@ -327,10 +327,10 @@ async function testPowerSyncRecordUpload() {
             true,
         );
 
-        async function discardRecording() {
+        async function discardRecording(pickerPath = '/app/uploads') {
             await page.locator('.record-btn-close').click();
             await page.getByRole('button', { name: 'Discard capture', exact: true }).click();
-            await page.waitForURL('**/#/app/uploads');
+            await page.waitForURL((url) => url.hash === `#${pickerPath}`);
         }
 
         await startRecording();
@@ -348,9 +348,63 @@ async function testPowerSyncRecordUpload() {
         await discardRecording();
         assert.equal(await page.evaluate(() => window.recordingSaves.length), 4);
         assert.equal(api.rows.length, 3);
+
+        const capturePath = '/app/capture?buildingId=existing';
+        const captureRecorderPath = '/app/capture/record?buildingId=existing';
+        const formPath = /^#\/app\/capture\/([0-9a-f-]{36})\?buildingId=existing$/;
+
+        async function openQueuedReconstruction() {
+            await page.waitForURL((url) => formPath.test(url.hash));
+            await page.getByRole('heading', { name: 'Destination building' }).waitFor();
+            await page.getByText('Queued', { exact: true }).waitFor();
+            return new URL(page.url()).hash.match(formPath)[1];
+        }
+
+        await page.goto(`${origin}/#${capturePath}`);
+        await startRecording(captureRecorderPath);
+        await page.evaluate(() => {
+            const router =
+                document.querySelector('#q-app').__vue_app__.config.globalProperties.$router;
+            const unregister = router.beforeEach((to) => {
+                if (to.name !== 'app-capture-upload') return;
+                unregister();
+                return false;
+            });
+        });
+        await context.setOffline(true);
+        await recordButton.click();
+        await page.getByText('Could not open the reconstruction form. Please try again.').waitFor();
+        await page.getByRole('button', { name: 'Open reconstruction form' }).click();
+        const offlineUploadId = await openQueuedReconstruction();
+        assert.equal(await page.evaluate(() => window.recordingSaves.length), 5);
+        assert.equal(api.rows.length, 3);
+        await context.setOffline(false);
+        await waitFor(() => api.gates.length === 1);
+        assert.equal(api.rows.length, 4);
+        assert.equal(api.rows.at(-1).id, offlineUploadId);
+        api.gates.shift()();
+        await waitFor(() => api.rows.at(-1).status === 'uploaded');
+        await page.goBack();
+        await page.waitForURL((url) => url.hash === `#${capturePath}`);
+
+        await startRecording(captureRecorderPath);
+        await recordButton.click();
+        const onlineUploadId = await openQueuedReconstruction();
+        await waitFor(() => api.gates.length === 1);
+        assert.equal(api.rows.length, 5);
+        assert.equal(api.rows.at(-1).id, onlineUploadId);
+        assert.equal(api.rows.at(-1).status, 'pending');
+        api.gates.shift()();
+        await waitFor(() => api.rows.at(-1).status === 'uploaded');
+        await page.goBack();
+        await page.waitForURL((url) => url.hash === `#${capturePath}`);
+
+        await startRecording(captureRecorderPath);
+        await discardRecording(capturePath);
+        assert.equal(api.rows.length, 5);
         assert.deepEqual(errors, []);
         console.log(
-            'PowerSync recordings: online, offline, retry, discard, and interruption passed',
+            'PowerSync Uploads and Capture recordings: online, offline, retry, discard, and interruption passed',
         );
     } finally {
         api.gates.forEach((release) => release());

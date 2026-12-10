@@ -391,6 +391,7 @@ export default {
         pagination: 'Reconstruction pagination',
         noReconstruction: 'No reconstruction yet',
         status: {
+            queued: 'Queued',
             waiting_for_upload: 'Waiting for upload',
             preparing: 'Preparing',
             scheduled: 'Scheduled',

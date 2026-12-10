@@ -26,6 +26,7 @@ const failure = { color: 'negative', background: 'bg-red-1' };
 const statuses = computed(
     () =>
         ({
+            queued: { label: t('reconstructions.status.queued'), ...active },
             waiting_for_upload: {
                 label: t('reconstructions.status.waiting_for_upload'),
                 ...active,

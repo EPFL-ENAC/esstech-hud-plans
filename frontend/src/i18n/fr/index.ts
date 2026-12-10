@@ -414,6 +414,7 @@ export default {
         pagination: 'Pagination des reconstructions',
         noReconstruction: 'Aucune reconstruction pour le moment',
         status: {
+            queued: 'En file d’attente',
             waiting_for_upload: 'En attente de l’envoi',
             preparing: 'Préparation',
             scheduled: 'Planifiée',

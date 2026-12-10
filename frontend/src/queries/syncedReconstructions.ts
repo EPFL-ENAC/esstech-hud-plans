@@ -65,7 +65,6 @@ export function useSyncedReconstruction(
          FROM reconstructions
          WHERE building_id = ? AND id = ? AND deleted_at IS NULL`,
         parameters,
-        { streams: [{ name: 'owned_buildings', waitForStream: true }] },
     );
 
     const reconstruction = computed(() =>

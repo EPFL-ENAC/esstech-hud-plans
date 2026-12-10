@@ -14,7 +14,7 @@
             outline
             no-caps
             icon="upload_file"
-            :label="t(file ? 'capture.video.pickAnotherFile' : 'capture.video.pickFile')"
+            :label="t(modelValue ? 'capture.video.pickAnotherFile' : 'capture.video.pickFile')"
             :disable="disable"
             @click="input?.click()"
         />
@@ -26,16 +26,20 @@ import { useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 defineProps<{ accept: string; disable?: boolean }>();
-const file = defineModel<File | null>({ required: true });
+const file = defineModel<File | null>();
+const emit = defineEmits<{ selected: [file: File] }>();
 const input = useTemplateRef<HTMLInputElement>('input');
 const { t } = useI18n();
 
 function onFileChange(event: Event): void {
     const target = event.target as HTMLInputElement;
     const selectedFile = target.files?.[0];
-    // Keep files with an empty MIME type; the backend validates the upload.
-    if (selectedFile) file.value = selectedFile;
     target.value = '';
+    // Keep files with an empty MIME type; the backend validates the upload.
+    if (!selectedFile) return;
+
+    file.value = selectedFile;
+    emit('selected', selectedFile);
 }
 </script>
 

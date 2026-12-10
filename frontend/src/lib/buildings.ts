@@ -74,6 +74,7 @@ export interface BuildingLocation {
 }
 
 export type ReconstructionStatus =
+    | 'queued'
     | 'waiting_for_upload'
     | 'preparing'
     | 'scheduled'
@@ -85,6 +86,7 @@ export type ReconstructionStatus =
     | 'crashed';
 
 export const ACTIVE_RECONSTRUCTION_STATUSES = [
+    'queued',
     'waiting_for_upload',
     'preparing',
     'scheduled',

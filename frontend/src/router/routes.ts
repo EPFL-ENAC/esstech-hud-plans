@@ -233,6 +233,21 @@ const routes: RouteRecordRaw[] = [
                 meta: { appTab: 'app-capture' },
             },
             {
+                path: 'capture/record',
+                name: 'app-capture-record',
+                component: async () => {
+                    // TODO: take decision about this
+                    // Load the form before recording in case the browser goes offline.
+                    const [recorder] = await Promise.all([
+                        import('pages/PowerSyncRecordUploadPage.vue'),
+                        import('pages/PowerSyncCaptureUploadPage.vue'),
+                    ]);
+                    return recorder.default;
+                },
+                props: { forReconstruction: true },
+                meta: { fullscreen: true },
+            },
+            {
                 path: 'capture/:uploadId',
                 name: 'app-capture-upload',
                 component: () => import('pages/PowerSyncCaptureUploadPage.vue'),

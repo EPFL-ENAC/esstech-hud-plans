@@ -4,18 +4,20 @@ import { importTypeScript } from './helpers/typescript.mjs';
 
 async function setup(t) {
     const requests = [];
+    const api = {
+        ApiError: class extends Error {},
+        async requestJson(path, { body, signal }) {
+            requests.push({ path, body: JSON.parse(body), signal });
+        },
+    };
     const buildings = await importTypeScript(t, 'src/lib/buildings.ts', {
         'src/i18n/instance': { i18n: {} },
         'boot/api': { baseUrl: 'https://example.test/api' },
-        'src/lib/api': {
-            ApiError: class extends Error {},
-            async requestJson(path, { body, signal }) {
-                requests.push({ path, body: JSON.parse(body), signal });
-            },
-        },
+        'src/lib/api': api,
         'src/lib/resumableDownload': { ResumableDownload: class {} },
     });
     const writes = await importTypeScript(t, 'src/lib/syncedBuildingWrites.ts', {
+        'src/lib/api': api,
         'src/lib/buildings': buildings,
     });
     return { ...writes, requests };

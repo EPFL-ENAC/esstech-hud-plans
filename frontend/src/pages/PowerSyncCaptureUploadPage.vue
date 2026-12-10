@@ -25,6 +25,8 @@
             v-if="formUploadId"
             :key="formUploadId"
             :initial-building-id="buildingId"
+            :upload-id="formUploadId"
+            :upload-status="upload?.status ?? null"
             class="q-mt-lg"
         />
     </q-page>

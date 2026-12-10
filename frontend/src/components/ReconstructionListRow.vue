@@ -22,7 +22,10 @@
         </template>
         <div class="q-pa-md">
             <slot
-                v-if="reconstruction.status !== 'waiting_for_upload'"
+                v-if="
+                    reconstruction.status !== 'queued' &&
+                    reconstruction.status !== 'waiting_for_upload'
+                "
                 name="video"
                 :active="expanded"
             />
