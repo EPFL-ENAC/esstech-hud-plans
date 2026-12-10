@@ -229,8 +229,14 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'capture',
                 name: 'app-capture',
-                component: powerSyncPlaceholder,
-                props: { titleKey: 'reconstructions.fromUpload.title', back: true },
+                component: () => import('pages/PowerSyncCapturePage.vue'),
+                meta: { appTab: 'app-capture' },
+            },
+            {
+                path: 'capture/:uploadId',
+                name: 'app-capture-upload',
+                component: () => import('pages/PowerSyncCaptureUploadPage.vue'),
+                props: true,
                 meta: { appTab: 'app-capture' },
             },
             {

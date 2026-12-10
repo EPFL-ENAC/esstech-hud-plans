@@ -1,5 +1,5 @@
 <template>
-    <q-item role="listitem" :clickable="clickable" class="q-py-md">
+    <q-item :role="to ? 'link' : 'listitem'" :clickable="clickable" :to="to" class="q-py-md">
         <q-item-section avatar top>
             <q-icon name="movie" color="primary" size="32px" aria-hidden="true" />
         </q-item-section>
@@ -35,12 +35,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { RouteLocationRaw } from 'vue-router';
 import { formatFileSize } from 'src/lib/utils/formatFileSize';
 import type { UploadListEntry } from 'src/queries/syncedUploads';
 
 defineProps<{
     upload: UploadListEntry;
     clickable?: boolean;
+    to?: RouteLocationRaw | undefined;
 }>();
 
 defineSlots<{
