@@ -1,4 +1,5 @@
 import type { RouteRecordRaw } from 'vue-router';
+import LoginPage from 'pages/LoginPage.vue';
 
 const powerSyncLibrary = () => import('pages/PowerSyncLibraryPage.vue');
 const powerSyncMore = () => import('pages/PowerSyncMorePage.vue');
@@ -363,7 +364,8 @@ const routes: RouteRecordRaw[] = [
     // Auth routes, outside the main layout (no header/drawer)
     {
         path: '/login',
-        component: () => import('pages/LoginPage.vue'),
+        // The PowerSync session can end while the app is offline.
+        component: LoginPage,
     },
     {
         path: '/callback',

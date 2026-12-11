@@ -23,6 +23,20 @@
             <more-link :label="t('more.settings')" :to="{ name: 'app-settings' }" />
             <more-link :label="t('more.help')" :to="{ name: 'app-help' }" />
             <more-link :label="t('terms.title')" :to="{ name: 'app-terms' }" />
+            <q-card flat bordered role="listitem">
+                <q-btn
+                    flat
+                    no-caps
+                    align="between"
+                    color="negative"
+                    class="full-width text-subtitle1 text-weight-medium"
+                    style="min-height: 48px"
+                    :label="t('auth.logOut')"
+                    @click="logout"
+                >
+                    <q-icon name="logout" size="20px" aria-hidden="true" />
+                </q-btn>
+            </q-card>
         </q-list>
     </q-page>
 </template>
@@ -31,6 +45,7 @@
 import { useI18n } from 'vue-i18n';
 import MoreLink from 'src/components/MoreLink.vue';
 import PageHeader from 'src/components/PageHeader.vue';
+import { logout } from 'src/lib/auth';
 import { useAccountStore } from 'src/stores/account';
 
 const { t } = useI18n();

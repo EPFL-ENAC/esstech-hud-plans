@@ -177,7 +177,7 @@ test('disposing one consumer removes its listeners without stopping another cons
 });
 
 test('the account profile follows the active token and stops updating when disposed', async (t) => {
-    const { session, storageEvent, storage, focus } = await setup(t, 'malformed');
+    const { session, storageEvent, storage } = await setup(t, 'malformed');
     const { useAccountStore } = await importTypeScript(t, 'src/stores/account.ts', {
         pinia: import.meta.resolve('pinia'),
         vue: import.meta.resolve('vue'),
@@ -213,7 +213,7 @@ test('the account profile follows the active token and stops updating when dispo
     assert.deepEqual(account.profile, { name: 'Updated name', username: null, email: null });
 
     t.mock.method(Date, 'now', () => 4_000_000_000_000);
-    focus();
+    storageEvent();
     assert.equal(account.profile, null);
     session.setAccessToken(token('owner', 4_100_000_000));
     assert.deepEqual(account.profile, { name: null, username: null, email: null });
@@ -223,6 +223,5 @@ test('the account profile follows the active token and stops updating when dispo
     account.$dispose();
     session.setAccessToken(token('another-owner', 4_100_000_000));
     storageEvent();
-    focus();
     assert.equal(account.profile, null);
 });
