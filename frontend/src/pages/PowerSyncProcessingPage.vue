@@ -48,13 +48,14 @@
 <script setup lang="ts">
 import { useStatus } from '@powersync/vue';
 import { useQuasar } from 'quasar';
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import PageHeader from 'src/components/PageHeader.vue';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
 import ReconstructionProgress from 'src/components/ReconstructionProgress.vue';
-import { cancelReconstruction, isReconstructionProcessing } from 'src/lib/buildings';
+import { canCancelSyncedReconstruction } from 'src/lib/syncedReconstructionWrites';
+import { useCancelSyncedReconstructionMutation } from 'src/mutations/syncedReconstructions';
 import { useSyncedReconstruction } from 'src/queries/syncedReconstructions';
 
 const props = defineProps<{ buildingId: string; reconstructionId: string }>();
@@ -75,9 +76,9 @@ const error = computed(
 );
 
 const status = computed(() => reconstruction.value?.status);
-const canCancel = computed(
-    () => status.value !== 'queued' && isReconstructionProcessing(status.value),
-);
+const canCancel = computed(() => canCancelSyncedReconstruction(status.value));
+const { mutateAsync: queueCancellation, isLoading: isCancelPending } =
+    useCancelSyncedReconstructionMutation();
 
 function statusLabel(percentage: number): string {
     const currentStatus = status.value;
@@ -90,7 +91,6 @@ function statusLabel(percentage: number): string {
     return currentStatus ? t(`reconstructions.status.${currentStatus}`) : '';
 }
 
-const isCancelPending = ref(false);
 let active = true;
 onScopeDispose(() => {
     active = false;
@@ -127,18 +127,16 @@ function confirmCancel() {
 async function requestCancellation() {
     if (!active || !canCancel.value || isCancelPending.value) return;
 
-    isCancelPending.value = true;
     try {
-        const result = await cancelReconstruction(props.buildingId, props.reconstructionId);
-        if (!active) return;
+        const queued = await queueCancellation({
+            buildingId: props.buildingId,
+            reconstructionId: props.reconstructionId,
+        });
+        if (!active || !queued) return;
 
         $q.notify({
             type: 'positive',
-            message: t(
-                result.status === 'cancelling'
-                    ? 'processing.cancelRequested'
-                    : 'processing.cancelled',
-            ),
+            message: t('processing.cancelQueued'),
             position: 'top',
         });
         openBuilding();
@@ -150,8 +148,6 @@ async function requestCancellation() {
                 position: 'top',
             });
         }
-    } finally {
-        isCancelPending.value = false;
     }
 }
 </script>

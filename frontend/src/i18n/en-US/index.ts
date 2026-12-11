@@ -448,6 +448,8 @@ export default {
             'Are you sure you want to cancel processing for {name}? The uploaded video will be deleted.',
         cancelled: 'Processing cancelled.',
         cancelRequested: 'Cancellation requested.',
+        cancelQueued: 'Cancellation queued.',
+        cancelTooLate: 'Processing already finished before it could be cancelled.',
         cancelFailed: 'Could not cancel processing. Please try again.',
     },
     plans: {

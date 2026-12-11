@@ -95,7 +95,11 @@ test('a rejected building PUT skips its dependent reconstruction and notifies on
                     assert.fail('The dependent PUT must not be sent');
                 },
             },
-            'src/lib/buildings': { deleteReconstruction: () => assert.fail('Unexpected delete') },
+            'src/lib/buildings': {
+                cancelReconstruction: () => assert.fail('Unexpected cancellation'),
+                deleteReconstruction: () => assert.fail('Unexpected delete'),
+                isReconstructionProcessing: () => assert.fail('Unexpected local status check'),
+            },
         },
     );
     await upload(
@@ -159,6 +163,8 @@ test('routes deletion-only reconstruction patches and retries transient failures
                 requestJson: () => assert.fail('Unexpected PUT'),
             },
             'src/lib/buildings': {
+                cancelReconstruction: () => assert.fail('Unexpected cancellation'),
+                isReconstructionProcessing: () => assert.fail('Unexpected local status check'),
                 async deleteReconstruction(buildingId, reconstructionId, signal) {
                     requests.push([buildingId, reconstructionId, signal]);
                     const status = responses.shift();
@@ -181,6 +187,134 @@ test('routes deletion-only reconstruction patches and retries transient failures
         ['building-1', 'deletion', controller.signal],
         ['building-1', 'deletion-with-update-time', controller.signal],
     ]);
+});
+
+async function loadReconstructionWrites(t, requestJson) {
+    class ApiError extends Error {
+        constructor(status) {
+            super(`HTTP ${status}`);
+            this.status = status;
+        }
+    }
+
+    const api = { ApiError, requestJson };
+    const buildings = await importTypeScript(t, 'src/lib/buildings.ts', {
+        'src/i18n/instance': { i18n: {} },
+        'boot/api': { baseUrl: 'https://example.test/api' },
+        'src/lib/api': api,
+        'src/lib/resumableDownload': { ResumableDownload: class {} },
+    });
+    const writes = await importTypeScript(t, 'src/lib/syncedReconstructionWrites.ts', {
+        '@powersync/web': { UpdateType: { PUT: 'PUT' } },
+        'src/lib/api': api,
+        'src/lib/buildings': buildings,
+    });
+    return { ...writes, ApiError };
+}
+
+test('queues cancellation locally only for eligible reconstruction rows', async (t) => {
+    const { queueReconstructionCancellation } = await loadReconstructionWrites(t, () => {
+        assert.fail('The local write must work offline');
+    });
+
+    const eligibleStatuses = ['waiting_for_upload', 'preparing', 'scheduled', 'running'];
+    const ineligibleStatuses = [
+        'queued',
+        'cancelling',
+        'completed',
+        'failed',
+        'cancelled',
+        'crashed',
+    ];
+    const ids = ['reconstruction-1', 'building-1'];
+
+    for (const status of [...eligibleStatuses, ...ineligibleStatuses, null]) {
+        const updates = [];
+        const db = {
+            writeTransaction: (write) =>
+                write({
+                    async getOptional(sql, parameters) {
+                        assert.match(
+                            sql,
+                            /WHERE id = \? AND building_id = \? AND deleted_at IS NULL/,
+                        );
+                        assert.deepEqual(parameters, ids);
+                        return status === null ? null : { status };
+                    },
+                    async execute(sql, parameters) {
+                        updates.push({ sql, parameters });
+                    },
+                }),
+        };
+
+        const eligible = eligibleStatuses.includes(status);
+        assert.equal(await queueReconstructionCancellation(db, ids[1], ids[0]), eligible);
+        assert.deepEqual(
+            updates,
+            eligible
+                ? [
+                      {
+                          sql: `UPDATE reconstructions
+             SET status = 'cancelling'
+             WHERE id = ? AND building_id = ?`,
+                          parameters: ids,
+                      },
+                  ]
+                : [],
+        );
+    }
+});
+
+test('retries transient cancellation errors and drains permanent rejections', async (t) => {
+    const patch = {
+        table: 'reconstructions',
+        op: 'PATCH',
+        previousValues: { building_id: 'building-1' },
+        opData: { status: 'cancelling' },
+    };
+    const { upload, events, controller, isQueued } = await setup(t, [
+        { ...patch, id: 'accepted' },
+        { ...patch, id: 'finished' },
+        { ...patch, id: 'missing' },
+        { ...patch, id: 'invalid' },
+        { ...patch, id: 'unroutable', previousValues: {} },
+        { ...patch, id: 'mixed', opData: { status: 'cancelling', deleted_at: '2026-12-11' } },
+        { ...patch, id: 'cancelled', opData: { status: 'cancelled' } },
+    ]);
+    const responses = [503, 202, 409, 404, 422];
+    const requests = [];
+    const { uploadReconstructionPatch, ApiError } = await loadReconstructionWrites(
+        t,
+        async (path, { method, signal }) => {
+            requests.push({ path, method, signal });
+            const status = responses.shift();
+            assert.ok(status, `Unexpected request to ${path}`);
+            if (status === 202) return { status: 'cancelled' };
+            throw new ApiError(status);
+        },
+    );
+    const handlers = new Map([['reconstructions', { PATCH: uploadReconstructionPatch }]]);
+
+    await assert.rejects(upload(handlers), { status: 503 });
+    assert.equal(isQueued(), true);
+    assert.deepEqual(events, []);
+
+    await upload(handlers);
+    assert.equal(isQueued(), false);
+    assert.deepEqual(events, [
+        'complete',
+        'processing.cancelTooLate',
+        'processing.cancelFailed',
+        'powerSync.uploadFailed',
+    ]);
+    assert.deepEqual(
+        requests,
+        ['accepted', 'accepted', 'finished', 'missing', 'invalid'].map((id) => ({
+            path: `/buildings/building-1/reconstructions/${id}/cancel`,
+            method: 'POST',
+            signal: controller.signal,
+        })),
+    );
 });
 
 test('retains a failed transaction and replays its entries in order', async (t) => {

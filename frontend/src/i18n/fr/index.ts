@@ -472,6 +472,8 @@ export default {
             'Voulez-vous vraiment annuler le traitement de {name} ? La vidéo envoyée sera supprimée.',
         cancelled: 'Traitement annulé.',
         cancelRequested: 'Annulation demandée.',
+        cancelQueued: 'Annulation mise en file d’attente.',
+        cancelTooLate: 'Le traitement était déjà terminé au moment de l’annulation.',
         cancelFailed: 'Impossible d’annuler le traitement. Veuillez réessayer.',
     },
     plans: {

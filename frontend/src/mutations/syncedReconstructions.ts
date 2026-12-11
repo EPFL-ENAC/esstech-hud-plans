@@ -3,7 +3,10 @@ import { usePowerSync } from '@powersync/vue';
 import { ApiError } from 'src/lib/api';
 import { getAuthSubject } from 'src/lib/auth';
 import type { BuildingSelection, SplatGenerationSettings } from 'src/lib/buildings';
-import { softDeleteReconstructionLocally } from 'src/lib/syncedReconstructionWrites';
+import {
+    queueReconstructionCancellation,
+    softDeleteReconstructionLocally,
+} from 'src/lib/syncedReconstructionWrites';
 
 export type SyncedReconstructionSubmission = BuildingSelection & {
     uploadId: string;
@@ -63,6 +66,16 @@ export function useSubmitSyncedReconstructionMutation() {
 
                 return { buildingId, reconstructionId };
             });
+        },
+    });
+}
+
+export function useCancelSyncedReconstructionMutation() {
+    const db = usePowerSync();
+
+    return useMutation<boolean, ReconstructionDestination, unknown>({
+        mutation({ buildingId, reconstructionId }) {
+            return queueReconstructionCancellation(db.value, buildingId, reconstructionId);
         },
     });
 }

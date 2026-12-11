@@ -284,10 +284,11 @@ export function getReconstructionStep(
 export function cancelReconstruction(
     buildingId: string,
     reconstructionId: string,
+    signal?: AbortSignal,
 ): Promise<Reconstruction> {
     return requestJson(
         `/buildings/${encodeURIComponent(buildingId)}/reconstructions/${encodeURIComponent(reconstructionId)}/cancel`,
-        { method: 'POST' },
+        { method: 'POST', signal: signal ?? null },
     );
 }
 

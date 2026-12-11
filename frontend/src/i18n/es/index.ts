@@ -465,6 +465,8 @@ export default {
             '¿Seguro que quieres cancelar el procesamiento de {name}? Se eliminará el vídeo subido.',
         cancelled: 'Procesamiento cancelado.',
         cancelRequested: 'Cancelación solicitada.',
+        cancelQueued: 'Cancelación en cola.',
+        cancelTooLate: 'El procesamiento ya había terminado cuando se solicitó la cancelación.',
         cancelFailed: 'No se pudo cancelar el procesamiento. Inténtalo de nuevo.',
     },
     plans: {
