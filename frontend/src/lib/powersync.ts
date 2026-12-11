@@ -12,7 +12,10 @@ import { requestJson } from 'src/lib/api';
 import { getAuthSubject, isAuthenticated } from 'src/lib/auth';
 import { uploadNextTransaction, type UploadHandlers } from 'src/lib/powerSyncUpload';
 import { uploadBuildingPatch, uploadBuildingPut } from 'src/lib/syncedBuildingWrites';
-import { uploadReconstructionPut } from 'src/lib/syncedReconstructionWrites';
+import {
+    uploadReconstructionPatch,
+    uploadReconstructionPut,
+} from 'src/lib/syncedReconstructionWrites';
 
 const schema = new Schema({
     buildings: new Table(
@@ -48,7 +51,10 @@ const schema = new Schema({
             updated_at: column.text,
             deleted_at: column.text,
         },
-        { indexes: { latest_by_building: ['building_id', '-created_at'] } },
+        {
+            indexes: { latest_by_building: ['building_id', '-created_at'] },
+            trackPrevious: { columns: ['building_id'], onlyWhenChanged: false },
+        },
     ),
     user_uploads: new Table({
         user_id: column.text,
@@ -77,7 +83,13 @@ const uploadHandlers: UploadHandlers = new Map([
             [UpdateType.PATCH]: uploadBuildingPatch,
         },
     ],
-    ['reconstructions', { [UpdateType.PUT]: uploadReconstructionPut }],
+    [
+        'reconstructions',
+        {
+            [UpdateType.PUT]: uploadReconstructionPut,
+            [UpdateType.PATCH]: uploadReconstructionPatch,
+        },
+    ],
 ]);
 
 export class Connector implements PowerSyncBackendConnector {

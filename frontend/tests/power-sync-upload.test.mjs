@@ -95,6 +95,7 @@ test('a rejected building PUT skips its dependent reconstruction and notifies on
                     assert.fail('The dependent PUT must not be sent');
                 },
             },
+            'src/lib/buildings': { deleteReconstruction: () => assert.fail('Unexpected delete') },
         },
     );
     await upload(
@@ -113,6 +114,73 @@ test('a rejected building PUT skips its dependent reconstruction and notifies on
     );
     assert.deepEqual(events, ['complete', 'buildings.errors.unavailable']);
     assert.equal(isQueued(), false);
+});
+
+test('routes deletion-only reconstruction patches and retries transient failures', async (t) => {
+    const now = '2026-12-11T12:00:00.000Z';
+    const patch = {
+        table: 'reconstructions',
+        op: 'PATCH',
+        previousValues: { building_id: 'building-1' },
+    };
+    const { upload, events, controller, isQueued } = await setup(t, [
+        {
+            ...patch,
+            id: 'mixed',
+            opData: { deleted_at: now, status: 'completed' },
+        },
+        {
+            ...patch,
+            id: 'deletion',
+            opData: { deleted_at: now },
+        },
+        {
+            ...patch,
+            id: 'deletion-with-update-time',
+            opData: { deleted_at: now, updated_at: now },
+        },
+    ]);
+    class ApiError extends Error {
+        constructor(status) {
+            super(`HTTP ${status}`);
+            this.status = status;
+        }
+    }
+
+    const responses = [503, 404, 204];
+    const requests = [];
+    const { uploadReconstructionPatch } = await importTypeScript(
+        t,
+        'src/lib/syncedReconstructionWrites.ts',
+        {
+            '@powersync/web': { UpdateType: { PUT: 'PUT' } },
+            'src/lib/api': {
+                ApiError,
+                requestJson: () => assert.fail('Unexpected PUT'),
+            },
+            'src/lib/buildings': {
+                async deleteReconstruction(buildingId, reconstructionId, signal) {
+                    requests.push([buildingId, reconstructionId, signal]);
+                    const status = responses.shift();
+                    if (status !== 204) throw new ApiError(status);
+                    return null;
+                },
+            },
+        },
+    );
+    const handlers = new Map([['reconstructions', { PATCH: uploadReconstructionPatch }]]);
+
+    await assert.rejects(upload(handlers), { status: 503 });
+    assert.equal(isQueued(), true);
+
+    await upload(handlers);
+    assert.equal(isQueued(), false);
+    assert.deepEqual(events, ['complete', 'powerSync.uploadFailed']);
+    assert.deepEqual(requests, [
+        ['building-1', 'deletion', controller.signal],
+        ['building-1', 'deletion', controller.signal],
+        ['building-1', 'deletion-with-update-time', controller.signal],
+    ]);
 });
 
 test('retains a failed transaction and replays its entries in order', async (t) => {

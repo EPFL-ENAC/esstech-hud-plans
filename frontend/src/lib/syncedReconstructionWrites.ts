@@ -1,7 +1,7 @@
-import { UpdateType } from '@powersync/web';
+import { UpdateType, type CommonPowerSyncDatabase, type CrudEntry } from '@powersync/web';
 import { ApiError, requestJson } from 'src/lib/api';
-import type { SplatGenerationSettings } from 'src/lib/buildings';
-import type { UploadHandler } from 'src/lib/powerSyncUpload';
+import { deleteReconstruction, type SplatGenerationSettings } from 'src/lib/buildings';
+import type { UploadHandler, UploadResult } from 'src/lib/powerSyncUpload';
 
 interface ReconstructionPutData {
     building_id: string;
@@ -45,3 +45,52 @@ export const uploadReconstructionPut: UploadHandler = async (entry, signal, reje
         };
     }
 };
+
+export async function softDeleteReconstructionLocally(
+    db: CommonPowerSyncDatabase,
+    buildingId: string,
+    reconstructionId: string,
+): Promise<void> {
+    const now = new Date().toISOString();
+    await db.execute(
+        `UPDATE reconstructions
+         SET deleted_at = ?, updated_at = ?
+         WHERE id = ? AND building_id = ? AND deleted_at IS NULL`,
+        [now, now, reconstructionId, buildingId],
+    );
+}
+
+export const uploadReconstructionPatch: UploadHandler = async (entry, signal) => {
+    const data = entry.opData ?? {};
+    if (
+        typeof data.deleted_at === 'string' &&
+        Object.keys(data).every((field) => field === 'deleted_at' || field === 'updated_at')
+    ) {
+        return uploadReconstructionDelete(entry, signal);
+    }
+
+    return { status: 'rejected', messageKey: 'powerSync.uploadFailed' };
+};
+
+async function uploadReconstructionDelete(
+    entry: CrudEntry,
+    signal: AbortSignal,
+): Promise<UploadResult> {
+    const buildingId: unknown = entry.previousValues?.building_id;
+    const rejected = { status: 'rejected', messageKey: 'reconstructions.deleteFailed' } as const;
+
+    if (typeof buildingId !== 'string') return rejected;
+
+    try {
+        await deleteReconstruction(buildingId, entry.id, signal);
+        return { status: 'applied' };
+    } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+            return { status: 'applied' };
+        }
+        if (error instanceof ApiError && error.status === 422) {
+            return rejected;
+        }
+        throw error;
+    }
+}

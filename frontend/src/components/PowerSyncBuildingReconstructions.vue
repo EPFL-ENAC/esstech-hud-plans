@@ -47,8 +47,9 @@
                             params: { id: buildingId, reconstructionId: reconstruction.id },
                         },
                     }"
-                    delete-disabled
+                    :delete-disabled="isDeletePending"
                     @update:model-value="(open) => setExpanded(reconstruction.id, open)"
+                    @request-delete="confirmDelete(reconstruction.id)"
                 >
                     <template #video="{ active }">
                         <reconstruction-video
@@ -84,15 +85,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { useQuasar } from 'quasar';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
 import ReconstructionListRow from 'src/components/ReconstructionListRow.vue';
 import ReconstructionVideo from 'src/components/ReconstructionVideo.vue';
+import { useDeleteSyncedReconstructionMutation } from 'src/mutations/syncedReconstructions';
 import { useSyncedReconstructions } from 'src/queries/syncedReconstructions';
 
 const props = defineProps<{ buildingId: string }>();
 const { t } = useI18n();
+const $q = useQuasar();
+const { mutateAsync: deleteReconstruction, isLoading: isDeletePending } =
+    useDeleteSyncedReconstructionMutation();
+let active = true;
+
+onScopeDispose(() => {
+    active = false;
+});
 
 const page = ref(1);
 const pageSize = 20;
@@ -114,6 +125,36 @@ const isLoading = computed(
 function setExpanded(id: string, open: boolean) {
     if (open) expandedId.value = id;
     else if (expandedId.value === id) expandedId.value = null;
+}
+
+function confirmDelete(reconstructionId: string): void {
+    const buildingId = props.buildingId;
+
+    $q.dialog({
+        title: t('reconstructions.deleteTitle'),
+        message: t('reconstructions.named', { id: reconstructionId.slice(0, 8) }),
+        cancel: t('reconstructions.deleteNo'),
+        ok: t('reconstructions.deleteYes'),
+        persistent: true,
+    }).onOk(() => {
+        void deleteCapture(buildingId, reconstructionId);
+    });
+}
+
+async function deleteCapture(buildingId: string, reconstructionId: string): Promise<void> {
+    if (!active || isDeletePending.value) return;
+
+    try {
+        await deleteReconstruction({ buildingId, reconstructionId });
+    } catch {
+        if (active) {
+            $q.notify({
+                type: 'negative',
+                message: t('reconstructions.deleteFailed'),
+                position: 'top',
+            });
+        }
+    }
 }
 
 watch(pageCount, (count) => {

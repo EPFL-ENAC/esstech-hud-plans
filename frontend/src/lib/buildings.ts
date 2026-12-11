@@ -290,10 +290,14 @@ export function cancelReconstruction(
     );
 }
 
-export function deleteReconstruction(buildingId: string, reconstructionId: string): Promise<null> {
+export function deleteReconstruction(
+    buildingId: string,
+    reconstructionId: string,
+    signal?: AbortSignal,
+): Promise<null> {
     return requestJson<null>(
         `/buildings/${encodeURIComponent(buildingId)}/reconstructions/${encodeURIComponent(reconstructionId)}`,
-        { method: 'DELETE' },
+        { method: 'DELETE', signal: signal ?? null },
     );
 }
 
