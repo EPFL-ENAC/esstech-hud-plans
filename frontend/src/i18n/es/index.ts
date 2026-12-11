@@ -418,6 +418,15 @@ export default {
             crashed: 'Error inesperado',
         },
         processingProgress: 'Procesando {progress} %',
+        steps: {
+            'extract-video-frames': 'Extrayendo fotogramas del vídeo',
+            'pick-video-frames': 'Seleccionando los mejores fotogramas',
+            'generate-masks': 'Creando máscaras de objetos',
+            'reconstruct-with-spirula-sfm': 'Reconstruyendo la escena a partir de las imágenes',
+            'predict-geometry-maps': 'Estimando la geometría de las superficies',
+            'train-with-spirula': 'Refinando el modelo 3D',
+            'generate-plan-point-cloud': 'Preparando la nube de puntos para el plano',
+        },
         video: {
             title: 'Vídeo de origen',
             label: 'Vídeo de origen de la reconstrucción',

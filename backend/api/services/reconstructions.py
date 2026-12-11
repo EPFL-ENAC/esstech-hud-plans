@@ -408,6 +408,7 @@ class ReconstructionService:
                 )
             elif reconstruction.status != ReconstructionStatus.CANCELLING:
                 reconstruction.status = ReconstructionStatus.CANCELLING
+                reconstruction.current_step = None
                 reconstruction.error_message = "Cancellation requested"
             reconstruction.updated_at = utc_now()
             self._session.add(reconstruction)
@@ -548,12 +549,14 @@ class ReconstructionService:
         *,
         progress: float,
         artifact_changes: ReconstructionArtifactUpdate | None = None,
+        current_step: str | None = None,
     ) -> Reconstruction:
         try:
             reconstruction = await self._get_for_update(reconstruction_id)
             changed = reconstruction.record_progress_in_memory(
                 progress,
                 artifact_update=artifact_changes,
+                current_step=current_step,
             )
             if changed:
                 reconstruction.updated_at = utc_now()

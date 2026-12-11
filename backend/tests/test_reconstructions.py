@@ -46,7 +46,13 @@ from api.models.reconstruction import (
 )
 from api.models.uploads import UploadStatus, UserUploads
 from api.models.user import User, utc_now
-from api.models.workflows import FramePickerSettings, SplatGenerationWorkflowSettings
+from api.models.workflows import (
+    FramePickerSettings,
+    ObjectMaskSettings,
+    SpirulaGeometrySettings,
+    SpirulaSfmSettings,
+    SplatGenerationWorkflowSettings,
+)
 from api.services.auth import require_user
 from api.services.buildings import BuildingService
 from api.services.idempotency import IdempotencyService
@@ -242,6 +248,19 @@ def test_reconstruction_lifecycle_preserves_progress_and_partial_artifacts() -> 
             )
             assert running.status == ReconstructionStatus.RUNNING
             assert running.progress == 0.05
+            assert running.current_step is None
+
+            started = await service.record_progress(
+                reconstruction.id,
+                progress=0.05,
+                current_step="extract-video-frames",
+            )
+            await session.refresh(started)
+            assert started.progress == 0.05
+            assert (
+                ReconstructionRead.model_validate(started).current_step
+                == "extract-video-frames"
+            )
 
             progressed = await service.record_progress(
                 reconstruction.id,
@@ -252,6 +271,7 @@ def test_reconstruction_lifecycle_preserves_progress_and_partial_artifacts() -> 
                 ),
             )
             assert progressed.progress == 0.4
+            assert progressed.current_step == "extract-video-frames"
             assert progressed.raw_frames_directory == "/data/raw"
             assert progressed.frames_directory == "/data/frames"
 
@@ -261,19 +281,24 @@ def test_reconstruction_lifecycle_preserves_progress_and_partial_artifacts() -> 
             )
             assert failed.status == ReconstructionStatus.FAILED
             assert failed.progress == 0.4
+            assert failed.current_step is None
             ignored = await service.record_progress(
                 reconstruction.id,
                 progress=0.9,
+                current_step="train-with-spirula",
                 artifact_changes=ReconstructionArtifactUpdate(
                     splat_path="/data/invalid.ply"
                 ),
             )
             assert ignored.progress == 0.4
+            assert ignored.current_step is None
             assert ignored.splat_path is None
 
             completed_row = Reconstruction(
                 building_id=building.id,
                 settings=SplatGenerationWorkflowSettings().model_dump(mode="json"),
+                status=ReconstructionStatus.RUNNING,
+                current_step="generate-plan-point-cloud",
             )
             session.add(completed_row)
             await session.commit()
@@ -290,6 +315,7 @@ def test_reconstruction_lifecycle_preserves_progress_and_partial_artifacts() -> 
             )
             assert completed.status == ReconstructionStatus.COMPLETED
             assert completed.progress == 1.0
+            assert completed.current_step is None
             assert completed.splat_path == "/data/splat.ply"
 
     asyncio.run(run())
@@ -351,6 +377,7 @@ def test_accepted_cancellation_ignores_late_lifecycle_updates(
                 status=ReconstructionStatus.RUNNING,
                 prefect_workflow_id=WORKFLOW_ID,
                 progress=0.4,
+                current_step="reconstruct-with-spirula-sfm",
                 frames_directory="/existing/frames",
             )
             session.add(row)
@@ -360,12 +387,14 @@ def test_accepted_cancellation_ignores_late_lifecycle_updates(
             monkeypatch.setattr(config, "USE_SCITAS", False)
             cancelling = await service.cancel(row.id)
             assert cancelling.status == ReconstructionStatus.CANCELLING
+            assert cancelling.current_step is None
             await service.cancel(row.id)
             expected = ReconstructionRead.model_validate(cancelling).model_dump()
             await service.mark_running(row.id, prefect_workflow_id=WORKFLOW_ID)
             await service.record_progress(
                 row.id,
                 progress=0.9,
+                current_step="train-with-spirula",
                 artifact_changes=ReconstructionArtifactUpdate(
                     frames_directory="/late/frames"
                 ),
@@ -2260,15 +2289,24 @@ def test_nested_reconstruction_routes_map_database_failures_to_503(
 
 
 @pytest.mark.parametrize("use_frame_picker", [False, True])
+@pytest.mark.parametrize("use_masks", [False, True])
+@pytest.mark.parametrize("use_geometry", [False, True])
 def test_reconstruction_flow_records_milestones_and_artifacts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     use_frame_picker: bool,
+    use_masks: bool,
+    use_geometry: bool,
 ) -> None:
     updates: list[tuple[float, ReconstructionArtifactUpdate | None]] = []
+    steps: list[str] = []
     reconstruction_id = uuid4()
     settings = SplatGenerationWorkflowSettings(
-        frame_picker=FramePickerSettings() if use_frame_picker else None
+        frame_picker=FramePickerSettings() if use_frame_picker else None,
+        spirula_sfm=SpirulaSfmSettings(
+            remove_objects=ObjectMaskSettings(enabled=use_masks, prompts=["person"]),
+        ),
+        spirula_geometry=SpirulaGeometrySettings(compute_normals=use_geometry),
     )
 
     class FakeRunLogger:
@@ -2280,25 +2318,39 @@ def test_reconstruction_flow_records_milestones_and_artifacts(
         *,
         progress: float,
         artifacts: ReconstructionArtifactUpdate | None = None,
+        current_step: str | None = None,
     ) -> splat_workflow.ProgressWriteOutcome:
         assert received_id == reconstruction_id
         updates.append((progress, artifacts))
+        if current_step is not None:
+            steps.append(current_step)
         return "recorded"
 
     async def fake_extract_frames(**kwargs):
+        assert steps[-1] == "extract-video-frames"
         return kwargs["frames_directory"]
 
     async def fake_pick_frames(**kwargs):
+        assert steps[-1] == "pick-video-frames"
         return str(tmp_path / "frames")
 
+    async def fake_masks(**kwargs):
+        assert steps[-1] == "generate-masks"
+
     async def fake_sfm(**kwargs):
+        assert steps[-1] == "reconstruct-with-spirula-sfm"
         return str(tmp_path / "colmap")
 
+    async def fake_geometry(**kwargs):
+        assert steps[-1] == "predict-geometry-maps"
+        return kwargs["dataset_directory"]
+
     async def fake_train(**kwargs):
+        assert steps[-1] == "train-with-spirula"
         return str(tmp_path / "splat.ply")
 
     async def fake_point_cloud(**kwargs):
-        return None
+        assert steps[-1] == "generate-plan-point-cloud"
 
     monkeypatch.setattr(splat_workflow, "get_run_logger", lambda: FakeRunLogger())
     monkeypatch.setattr(
@@ -2321,6 +2373,8 @@ def test_reconstruction_flow_records_milestones_and_artifacts(
         "reconstruct_with_spirula_task",
         fake_sfm,
     )
+    monkeypatch.setattr(splat_workflow, "generate_masks_task", fake_masks)
+    monkeypatch.setattr(splat_workflow, "predict_geometry_maps_task", fake_geometry)
     monkeypatch.setattr(
         splat_workflow,
         "train_with_spirula_task",
@@ -2348,8 +2402,23 @@ def test_reconstruction_flow_records_milestones_and_artifacts(
     )
 
     assert result == str(tmp_path / "splat.ply")
-    assert [progress for progress, _ in updates] == [0.25, 0.4, 0.7, 0.92, 0.95]
-    first_artifacts = updates[0][1]
+    expected_progress = [0.05, 0.25, 0.4]
+    expected_steps = ["extract-video-frames"]
+    if use_frame_picker:
+        expected_steps.append("pick-video-frames")
+    if use_masks:
+        expected_progress.append(0.5)
+        expected_steps.append("generate-masks")
+    expected_steps.append("reconstruct-with-spirula-sfm")
+    if use_geometry:
+        expected_progress.append(0.65)
+        expected_steps.append("predict-geometry-maps")
+    expected_progress.extend([0.7, 0.92, 0.95])
+    expected_steps.extend(["train-with-spirula", "generate-plan-point-cloud"])
+    assert [progress for progress, _ in updates] == expected_progress
+    assert steps == expected_steps
+
+    first_artifacts = updates[1][1]
     assert first_artifacts is not None
     if use_frame_picker:
         assert first_artifacts.raw_frames_directory == str(tmp_path / "raw")

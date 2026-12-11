@@ -79,10 +79,12 @@ const canCancel = computed(
     () => status.value !== 'queued' && isReconstructionProcessing(status.value),
 );
 
-// TODO: display current step (currently a separate /current-step endpoint).
 function statusLabel(percentage: number): string {
     const currentStatus = status.value;
     if (currentStatus === 'running') {
+        if (reconstruction.value?.current_step) {
+            return t(`reconstructions.steps.${reconstruction.value?.current_step}`);
+        }
         return t('reconstructions.processingProgress', { progress: percentage });
     }
     return currentStatus ? t(`reconstructions.status.${currentStatus}`) : '';

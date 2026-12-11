@@ -165,6 +165,7 @@ export interface Reconstruction {
     prefect_workflow_id: string | null;
     status: ReconstructionStatus;
     progress: number;
+    current_step: string | null;
     error_message: string | null;
     settings: SplatGenerationSettings;
     workspace_directory: string | null;

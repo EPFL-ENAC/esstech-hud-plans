@@ -11,7 +11,7 @@ interface ReconstructionsQuery {
 type ReconstructionPageRow = { total: number } & ({ id: null } | ReconstructionListItem);
 type ProcessingDetails = Pick<
     Reconstruction,
-    'id' | 'building_id' | 'status' | 'progress' | 'error_message'
+    'id' | 'building_id' | 'status' | 'progress' | 'current_step' | 'error_message'
 >;
 
 const RECONSTRUCTIONS_PAGE_SQL = `
@@ -61,7 +61,7 @@ export function useSyncedReconstruction(
 ) {
     const parameters = computed(() => [toValue(buildingId), toValue(reconstructionId)]);
     const { data, isLoading, error } = useQuery<ProcessingDetails>(
-        `SELECT id, building_id, status, progress, error_message
+        `SELECT id, building_id, status, progress, current_step, error_message
          FROM reconstructions
          WHERE building_id = ? AND id = ? AND deleted_at IS NULL`,
         parameters,

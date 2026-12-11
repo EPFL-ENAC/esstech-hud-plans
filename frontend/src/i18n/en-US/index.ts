@@ -403,6 +403,15 @@ export default {
             crashed: 'Crashed',
         },
         processingProgress: 'Processing {progress}%',
+        steps: {
+            'extract-video-frames': 'Extracting frames from the video',
+            'pick-video-frames': 'Selecting the best frames',
+            'generate-masks': 'Creating object masks',
+            'reconstruct-with-spirula-sfm': 'Reconstructing the scene from images',
+            'predict-geometry-maps': 'Estimating surface geometry',
+            'train-with-spirula': 'Refining the 3D model',
+            'generate-plan-point-cloud': 'Preparing the point cloud for the floor plan',
+        },
         video: {
             title: 'Input video',
             label: 'Reconstruction input video',

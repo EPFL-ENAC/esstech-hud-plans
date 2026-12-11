@@ -428,6 +428,7 @@ def test_cancellation_is_committed_and_unlocks_before_external_work(
                 row.status = ReconstructionStatus.RUNNING
                 row.prefect_workflow_id = uuid4()
                 row.progress = 0.4
+                row.current_step = "reconstruct-with-spirula-sfm"
                 await session.commit()
                 entered = asyncio.Event()
                 release = asyncio.Event()
@@ -471,12 +472,17 @@ def test_cancellation_is_committed_and_unlocks_before_external_work(
                                 Reconstruction, row.id, with_for_update={"nowait": True}
                             )
                             assert visible.status == ReconstructionStatus.CANCELLING
+                            assert visible.current_step is None
                             await checking.commit()
                             other_service = ReconstructionService(checking)
                             await other_service.mark_running(
                                 row.id, prefect_workflow_id=uuid4()
                             )
-                            await other_service.record_progress(row.id, progress=0.9)
+                            await other_service.record_progress(
+                                row.id,
+                                progress=0.9,
+                                current_step="train-with-spirula",
+                            )
                             await other_service.mark_completed(
                                 row.id,
                                 artifacts=ReconstructionArtifactUpdate(
@@ -489,6 +495,7 @@ def test_cancellation_is_committed_and_unlocks_before_external_work(
                             await other_service.mark_crashed(row.id)
                             assert visible.status == ReconstructionStatus.CANCELLING
                             assert visible.progress == 0.4
+                            assert visible.current_step is None
                             assert visible.splat_path is None
                 finally:
                     release.set()
@@ -509,6 +516,7 @@ def test_cancellation_is_committed_and_unlocks_before_external_work(
                         if outcome == "hook"
                         else ReconstructionStatus.CANCELLING
                     )
+                    assert saved.current_step is None
 
     asyncio.run(run())
 

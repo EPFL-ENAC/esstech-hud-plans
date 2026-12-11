@@ -14,3 +14,4 @@ Frontend :
 - auto-polling queries, like useMyUploadsQuery() work by re-fetching the whole list over and over until no item is pending. That means a lot of wasted traffic for page_size >>> pending_items_count. We should probably poll only on the affected IDs, meaning probably having backend endpoints that accept a list of IDs, to refetch only those. Or, having a only_pending flags on the list endpoint (probably easier ?).
 - useVideoDownloadStore() assumes only 1 video download at a time. We also need to see if we want to store temporarily the videos downloaded on disk.
 - check error handling code, or active/onScopeDispose, that doesn't really need to be there, or should be handled by composables instead of duplicated code in the components
+- Check when we should update updated_at in SQLite so that we're consistent across writes

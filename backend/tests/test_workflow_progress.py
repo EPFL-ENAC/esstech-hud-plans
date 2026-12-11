@@ -75,7 +75,7 @@ def test_progress_write_errors_do_not_interrupt_compute(
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(workflow, "time", SimpleNamespace(monotonic=lambda: clock.now))
 
-    async def record(received_id, *, progress, artifact_changes):
+    async def record(received_id, *, progress, artifact_changes, current_step):
         attempts.append(progress)
         if len(attempts) == 1:
             if deleted:
@@ -169,10 +169,11 @@ def test_progress_persists_artifacts_and_closes_session(
     artifacts = ReconstructionArtifactUpdate(frames_directory="/data/frames")
     closed = False
 
-    async def record(received_id, *, progress, artifact_changes):
+    async def record(received_id, *, progress, artifact_changes, current_step):
         assert received_id == reconstruction_id
         assert progress == 0.25
         assert artifact_changes == artifacts
+        assert current_step == "pick-video-frames"
 
     @asynccontextmanager
     async def service():
@@ -189,6 +190,7 @@ def test_progress_persists_artifacts_and_closes_session(
                 reconstruction_id,
                 progress=0.25,
                 artifacts=artifacts,
+                current_step="pick-video-frames",
             )
         )
         == "recorded"
@@ -386,7 +388,7 @@ def test_flow_combines_intermediate_updates_with_validated_milestones(
         workflow, "get_run_logger", lambda: SimpleNamespace(info=lambda *args: None)
     )
 
-    async def record(received_id, *, progress, artifact_changes):
+    async def record(received_id, *, progress, artifact_changes, current_step):
         updates.append((progress, artifact_changes))
         if failed_progress == "all" or progress == failed_progress:
             raise ConnectionRefusedError("Connection refused")
@@ -448,7 +450,7 @@ def test_flow_combines_intermediate_updates_with_validated_milestones(
     else:
         assert asyncio.run(run()) == str(tmp_path / "splat.ply")
 
-    expected = [0.15, 0.25]
+    expected = [0.05, 0.15, 0.25]
     if use_frame_picker:
         expected.append(0.325)
     expected.append(0.4)

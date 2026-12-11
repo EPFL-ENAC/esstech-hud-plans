@@ -79,6 +79,7 @@ class ReconstructionRead(BaseModel):
     prefect_workflow_id: UUID | None
     status: ReconstructionStatus
     progress: float
+    current_step: str | None
     error_message: str | None
     settings: SplatGenerationWorkflowSettings
     workspace_directory: str | None
@@ -128,6 +129,10 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
         sa_column=Column(String, nullable=False),
     )
     progress: float = Field(default=0.0, ge=0, le=1)
+    current_step: str | None = Field(
+        default=None,
+        sa_column=Column(String, nullable=True),
+    )
     error_message: str | None = None
     settings: dict[str, object] = Field(sa_column=Column(JSON, nullable=False))
 
@@ -195,8 +200,10 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
         self,
         progress: float,
         artifact_update: ReconstructionArtifactUpdate | None = None,
+        *,
+        current_step: str | None = None,
     ) -> bool:
-        """Advance progress and artifacts without persisting the row."""
+        """Apply workflow progress, step, and artifacts without persisting the row."""
 
         if not 0 <= progress <= 1:
             raise ValueError("progress must be between 0 and 1")
@@ -212,6 +219,13 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
         changed = False
         if progress > self.progress:
             self.progress = progress
+            changed = True
+        if (
+            self.status == ReconstructionStatus.RUNNING
+            and current_step is not None
+            and current_step != self.current_step
+        ):
+            self.current_step = current_step
             changed = True
         if artifact_update is not None:
             changed = self.apply_artifact_update_in_memory(artifact_update) or changed
@@ -232,6 +246,7 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
         self.apply_artifact_update_in_memory(artifacts)
         self.status = ReconstructionStatus.COMPLETED
         self.progress = 1.0
+        self.current_step = None
         self.error_message = None
         return True
 
@@ -258,5 +273,6 @@ class Reconstruction(SQLModel, table=True):  # type: ignore[call-arg]
             return False
 
         self.status = status
+        self.current_step = None
         self.error_message = error_message
         return True

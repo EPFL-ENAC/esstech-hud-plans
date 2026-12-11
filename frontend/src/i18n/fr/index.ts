@@ -426,6 +426,15 @@ export default {
             crashed: 'Erreur inattendue',
         },
         processingProgress: 'Traitement {progress} %',
+        steps: {
+            'extract-video-frames': 'Extraction des images de la vidéo',
+            'pick-video-frames': 'Sélection des meilleures images',
+            'generate-masks': 'Création des masques d’objets',
+            'reconstruct-with-spirula-sfm': 'Reconstruction de la scène à partir des images',
+            'predict-geometry-maps': 'Estimation de la géométrie des surfaces',
+            'train-with-spirula': 'Affinage du modèle 3D',
+            'generate-plan-point-cloud': 'Préparation du nuage de points pour le plan',
+        },
         video: {
             title: 'Vidéo source',
             label: 'Vidéo source de la reconstruction',

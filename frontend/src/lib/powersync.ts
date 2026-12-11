@@ -39,6 +39,7 @@ const schema = new Schema({
             prefect_workflow_id: column.text,
             status: column.text,
             progress: column.real,
+            current_step: column.text,
             error_message: column.text,
             settings: column.text,
             workspace_directory: column.text,

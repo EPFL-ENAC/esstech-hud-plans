@@ -62,6 +62,14 @@ from api.services.reconstructions import (
 SPLAT_GENERATION_DEPLOYMENT = "splat-generation/default"
 SCITAS_EXECUTION_ENVIRONMENT = ScitasCommandExecutionEnvironment()
 
+EXTRACT_VIDEO_FRAMES = "extract-video-frames"
+PICK_VIDEO_FRAMES = "pick-video-frames"
+GENERATE_MASKS = "generate-masks"
+RECONSTRUCT_WITH_SPIRULA_SFM = "reconstruct-with-spirula-sfm"
+PREDICT_GEOMETRY_MAPS = "predict-geometry-maps"
+TRAIN_WITH_SPIRULA = "train-with-spirula"
+GENERATE_PLAN_POINT_CLOUD = "generate-plan-point-cloud"
+
 logger = logging.getLogger(__name__)
 
 ProgressWriteOutcome = Literal["recorded", "failed", "disabled"]
@@ -228,6 +236,7 @@ async def _record_reconstruction_progress(
     *,
     progress: float,
     artifacts: ReconstructionArtifactUpdate | None = None,
+    current_step: str | None = None,
 ) -> ProgressWriteOutcome:
     """Publish optional progress without letting reporting failures stop compute."""
     if reconstruction_id is None:
@@ -238,6 +247,7 @@ async def _record_reconstruction_progress(
                 reconstruction_id,
                 progress=progress,
                 artifact_changes=artifacts,
+                current_step=current_step,
             )
     except ReconstructionNotFoundError:
         logger.info(
@@ -376,7 +386,7 @@ class SplatGenerationArtifact:
 
 # Reporting and process ownership are execution details, not cached inputs.
 @task(
-    name="extract-video-frames",
+    name=EXTRACT_VIDEO_FRAMES,
     cache_policy=DEFAULT - "report_progress" - "execution_environment",
 )
 async def extract_frames_task(
@@ -414,7 +424,7 @@ async def extract_frames_task(
     return str(output_directory)
 
 
-@task(name="pick-video-frames", cache_policy=DEFAULT - "report_progress")
+@task(name=PICK_VIDEO_FRAMES, cache_policy=DEFAULT - "report_progress")
 async def pick_frames_task(
     workspace_directory: str,
     video_path: str,
@@ -453,7 +463,7 @@ async def pick_frames_task(
 
 
 @task(
-    name="generate-masks",
+    name=GENERATE_MASKS,
     cache_policy=DEFAULT - "report_progress" - "execution_environment",
 )
 async def generate_masks_task(
@@ -499,7 +509,7 @@ async def generate_masks_task(
 
 
 @task(
-    name="reconstruct-with-spirula-sfm",
+    name=RECONSTRUCT_WITH_SPIRULA_SFM,
     cache_policy=DEFAULT - "report_progress" - "execution_environment",
 )
 async def reconstruct_with_spirula_task(
@@ -534,7 +544,7 @@ async def reconstruct_with_spirula_task(
 
 
 @task(
-    name="predict-geometry-maps",
+    name=PREDICT_GEOMETRY_MAPS,
     cache_policy=DEFAULT - "report_progress" - "execution_environment",
 )
 async def predict_geometry_maps_task(
@@ -564,7 +574,7 @@ async def predict_geometry_maps_task(
 
 
 @task(
-    name="train-with-spirula",
+    name=TRAIN_WITH_SPIRULA,
     cache_policy=DEFAULT - "report_progress" - "execution_environment",
 )
 async def train_with_spirula_task(
@@ -598,7 +608,7 @@ async def train_with_spirula_task(
     return str(output_path)
 
 
-@task(name="generate-plan-point-cloud", cache_policy=DEFAULT - "report_progress")
+@task(name=GENERATE_PLAN_POINT_CLOUD, cache_policy=DEFAULT - "report_progress")
 async def generate_plan_point_cloud_task(
     splat_path: str,
     colmap_directory: str,
@@ -642,6 +652,11 @@ async def splat_generation_flow(
     extraction_directory = (
         raw_frames_directory if frame_picker_settings is not None else frames_directory
     )
+    await _record_reconstruction_progress(
+        reconstruction_id,
+        progress=0.05,
+        current_step=EXTRACT_VIDEO_FRAMES,
+    )
     extracted_frames_directory = await extract_frames_task(
         workspace_directory=workspace_directory,
         video_path=video_path,
@@ -655,6 +670,7 @@ async def splat_generation_flow(
     await _record_reconstruction_progress(
         reconstruction_id,
         progress=0.25,
+        current_step=PICK_VIDEO_FRAMES if frame_picker_settings is not None else None,
         artifacts=ReconstructionArtifactUpdate(
             **(
                 {"raw_frames_directory": extracted_frames_directory}
@@ -675,9 +691,14 @@ async def splat_generation_flow(
         if frame_picker_settings is not None
         else extracted_frames_directory
     )
+    masks_enabled = (
+        settings.spirula_sfm.remove_objects.enabled
+        or settings.spirula_train.keep_objects.enabled
+    )
     await _record_reconstruction_progress(
         reconstruction_id,
         progress=0.40,
+        current_step=GENERATE_MASKS if masks_enabled else RECONSTRUCT_WITH_SPIRULA_SFM,
         artifacts=ReconstructionArtifactUpdate(
             frames_directory=selected_frames_directory,
         ),
@@ -687,10 +708,6 @@ async def splat_generation_flow(
         geometry_settings.compute_depth or geometry_settings.compute_normals
     )
     sfm_progress_start = 0.40
-    masks_enabled = (
-        settings.spirula_sfm.remove_objects.enabled
-        or settings.spirula_train.keep_objects.enabled
-    )
     if masks_enabled:
         await generate_masks_task(
             workspace_directory=workspace_directory,
@@ -701,7 +718,11 @@ async def splat_generation_flow(
             report_progress=_progress_callback(reconstruction_id, 0.40, 0.50),
         )
         sfm_progress_start = 0.50
-        await _record_reconstruction_progress(reconstruction_id, progress=0.50)
+        await _record_reconstruction_progress(
+            reconstruction_id,
+            progress=0.50,
+            current_step=RECONSTRUCT_WITH_SPIRULA_SFM,
+        )
     sfm_progress_end = 0.65 if predicts_geometry_maps else 0.70
     reconstructed_colmap_directory = await reconstruct_with_spirula_task(
         workspace_directory=workspace_directory,
@@ -714,7 +735,11 @@ async def splat_generation_flow(
         ),
     )
     if predicts_geometry_maps:
-        await _record_reconstruction_progress(reconstruction_id, progress=0.65)
+        await _record_reconstruction_progress(
+            reconstruction_id,
+            progress=0.65,
+            current_step=PREDICT_GEOMETRY_MAPS,
+        )
         await predict_geometry_maps_task(
             workspace_directory=workspace_directory,
             dataset_directory=str(Path(reconstructed_colmap_directory).parent),
@@ -725,6 +750,7 @@ async def splat_generation_flow(
     await _record_reconstruction_progress(
         reconstruction_id,
         progress=0.70,
+        current_step=TRAIN_WITH_SPIRULA,
         artifacts=ReconstructionArtifactUpdate(
             colmap_directory=reconstructed_colmap_directory,
         ),
@@ -740,6 +766,7 @@ async def splat_generation_flow(
     await _record_reconstruction_progress(
         reconstruction_id,
         progress=0.92,
+        current_step=GENERATE_PLAN_POINT_CLOUD,
         artifacts=ReconstructionArtifactUpdate(splat_path=generated_splat_path),
     )
     await generate_plan_point_cloud_task(
