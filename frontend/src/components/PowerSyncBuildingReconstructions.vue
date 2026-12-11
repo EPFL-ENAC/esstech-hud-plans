@@ -50,20 +50,12 @@
                     delete-disabled
                     @update:model-value="(open) => setExpanded(reconstruction.id, open)"
                 >
-                    <template #video>
-                        <section
-                            class="q-gutter-y-sm"
-                            :aria-label="t('reconstructions.video.title')"
-                        >
-                            <div class="text-subtitle2">{{ t('reconstructions.video.title') }}</div>
-                            <q-card
-                                flat
-                                bordered
-                                square
-                                class="bg-grey-2 video-placeholder"
-                                aria-hidden="true"
-                            />
-                        </section>
+                    <template #video="{ active }">
+                        <reconstruction-video
+                            :building-id="buildingId"
+                            :reconstruction-id="reconstruction.id"
+                            :active="active"
+                        />
                     </template>
                 </ReconstructionListRow>
             </q-list>
@@ -96,6 +88,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import PowerSyncQueryState from 'src/components/PowerSyncQueryState.vue';
 import ReconstructionListRow from 'src/components/ReconstructionListRow.vue';
+import ReconstructionVideo from 'src/components/ReconstructionVideo.vue';
 import { useSyncedReconstructions } from 'src/queries/syncedReconstructions';
 
 const props = defineProps<{ buildingId: string }>();
@@ -142,9 +135,5 @@ watch(reconstructions, (rows) => {
 .reconstructions-list {
     border-top: 1px solid rgba(0, 0, 0, 0.12);
     border-bottom: 1px solid rgba(0, 0, 0, 0.12);
-}
-
-.video-placeholder {
-    height: 160px;
 }
 </style>
