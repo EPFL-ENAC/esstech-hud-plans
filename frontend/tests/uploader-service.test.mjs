@@ -118,6 +118,7 @@ async function attachManager(t, service, online = true) {
     });
 
     return {
+        manager,
         mutation,
         detach,
         setOnline(value) {
@@ -315,6 +316,45 @@ test('scheduling and reconnect transfer a shared row once while other files can 
     await nextTurn();
     assert.equal(uploadVideoTus.mock.callCount(), 2);
     assert.equal(warning.mock.callCount(), 0);
+    assert.deepEqual(await service.list(), []);
+});
+
+test('pause waits for a transfer to stop and resume drains the saved row', async (t) => {
+    const { service, uploadVideoTus } = await fixture(t);
+    const row = await service.add(video());
+    const transfer = deferred();
+    uploadVideoTus.mock.mockImplementationOnce(async (_file, { signal }) => {
+        await transfer.promise;
+        signal.throwIfAborted();
+    });
+
+    const { manager, setOnline } = await attachManager(t, service);
+    await nextTurn();
+
+    assert.equal(uploadVideoTus.mock.callCount(), 1);
+    const { signal } = uploadVideoTus.mock.calls[0].arguments[1];
+
+    let stopped = false;
+    const pause = manager.pause().then(() => {
+        stopped = true;
+    });
+
+    assert.equal(signal.aborted, true);
+    setOnline(false);
+    setOnline(true);
+    await assert.rejects(manager.scheduleUpload(video()), /uploads are paused/i);
+    await nextTurn();
+    assert.equal(stopped, false);
+    assert.equal(uploadVideoTus.mock.callCount(), 1);
+
+    transfer.resolve();
+    await pause;
+    assert.deepEqual(await service.list(), [row]);
+
+    manager.resume();
+    await nextTurn();
+    assert.equal(uploadVideoTus.mock.callCount(), 2);
+    assert.equal(uploadVideoTus.mock.calls[1].arguments[1].uploadId, row.id);
     assert.deepEqual(await service.list(), []);
 });
 

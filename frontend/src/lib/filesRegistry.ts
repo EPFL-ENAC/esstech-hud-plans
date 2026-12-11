@@ -14,6 +14,11 @@ export class FilesRegistry {
         await this.transaction('readwrite', (store) => store.delete([ownerId, fileId]));
     }
 
+    async removeForOwner(ownerId: string): Promise<void> {
+        const keys = IDBKeyRange.bound([ownerId], [ownerId, []]);
+        await this.transaction('readwrite', (store) => store.delete(keys));
+    }
+
     private open(): Promise<IDBDatabase> {
         return new Promise((resolve, reject) => {
             const request = indexedDB.open('hud-files', 1);

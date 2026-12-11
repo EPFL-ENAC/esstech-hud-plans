@@ -32,9 +32,25 @@
                     class="full-width text-subtitle1 text-weight-medium"
                     style="min-height: 48px"
                     :label="t('auth.logOut')"
+                    :disable="isDeleting"
                     @click="logout"
                 >
                     <q-icon name="logout" size="20px" aria-hidden="true" />
+                </q-btn>
+            </q-card>
+            <q-card flat bordered role="listitem">
+                <q-btn
+                    flat
+                    no-caps
+                    align="between"
+                    color="negative"
+                    class="full-width text-subtitle1 text-weight-medium"
+                    style="min-height: 48px"
+                    :label="t('more.deleteAllData')"
+                    :loading="isDeleting"
+                    @click="handleDeleteAllData"
+                >
+                    <q-icon name="delete_forever" size="20px" aria-hidden="true" />
                 </q-btn>
             </q-card>
         </q-list>
@@ -42,14 +58,47 @@
 </template>
 
 <script setup lang="ts">
+import { useQuasar } from 'quasar';
 import { useI18n } from 'vue-i18n';
 import MoreLink from 'src/components/MoreLink.vue';
 import PageHeader from 'src/components/PageHeader.vue';
 import { logout } from 'src/lib/auth';
+import { useDeleteAllDataMutation } from 'src/mutations/userData';
 import { useAccountStore } from 'src/stores/account';
 
 const { t } = useI18n();
+const $q = useQuasar();
 const account = useAccountStore();
+const { isLoading: isDeleting, mutateAsync: deleteMyData } = useDeleteAllDataMutation();
+
+function handleDeleteAllData(): void {
+    const keyword = t('more.deleteAllDataKeyword');
+
+    $q.dialog({
+        title: t('more.deleteAllDataTitle'),
+        message: t('more.deleteAllDataWarning', { keyword }),
+        prompt: {
+            model: '',
+            type: 'text',
+            isValid: (value: string) => value.trim().toUpperCase() === keyword,
+        },
+        cancel: { label: t('common.cancel'), flat: true, noCaps: true },
+        ok: { label: t('more.deleteAllDataConfirm'), color: 'negative', noCaps: true },
+    }).onOk(() => {
+        void confirmDeleteAllData();
+    });
+}
+
+async function confirmDeleteAllData(): Promise<void> {
+    if (isDeleting.value) return;
+
+    try {
+        await deleteMyData();
+        $q.notify({ type: 'positive', message: t('more.deleteAllDataDoneTitle') });
+    } catch {
+        $q.notify({ type: 'negative', message: t('more.deleteAllDataFailed') });
+    }
+}
 </script>
 
 <style scoped>
