@@ -5,7 +5,6 @@
         <q-toolbar class="uploads-toolbar">
             <video-upload-button ref="uploadButton" />
             <q-btn
-                class="full-width q-mt-sm"
                 color="primary"
                 outline
                 no-caps

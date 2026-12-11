@@ -95,6 +95,26 @@ export function getAuthSubject(): string | null {
     return typeof subject === 'string' && subject.length > 0 ? subject : null;
 }
 
+export interface AccountProfile {
+    name: string | null;
+    username: string | null;
+    email: string | null;
+}
+
+function readProfileClaim(value: unknown): string | null {
+    return typeof value === 'string' ? value.trim() || null : null;
+}
+
+export function getAccountProfile(): AccountProfile {
+    const claims = decodeJwtPayload();
+
+    return {
+        name: readProfileClaim(claims?.name),
+        username: readProfileClaim(claims?.preferred_username),
+        email: readProfileClaim(claims?.email),
+    };
+}
+
 /** Clear the stored token. The caller is responsible for navigation. */
 export function logout(): void {
     clearAccessToken();

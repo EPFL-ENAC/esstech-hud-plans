@@ -1,6 +1,6 @@
 <template>
     <q-page class="bg-white text-dark q-pa-md q-pb-xl" style="padding-top: 64px">
-        <page-header :title="t('terms.title')" />
+        <page-header :title="t('terms.title')" :back-fallback="backFallback ?? null" />
 
         <div v-if="loading" class="row items-center justify-center q-pa-lg q-gutter-x-md">
             <q-spinner size="lg" color="primary" />
@@ -19,7 +19,10 @@ import { authFetch } from 'src/lib/auth';
 import MarkdownIt from 'markdown-it';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { RouteLocationRaw } from 'vue-router';
 import { baseUrl } from 'boot/api';
+
+defineProps<{ backFallback?: RouteLocationRaw }>();
 
 const { t, locale } = useI18n();
 const md = new MarkdownIt();

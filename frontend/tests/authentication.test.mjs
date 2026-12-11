@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createPinia, disposePinia } from 'pinia';
 import { effectScope, isReadonly } from 'vue';
 import { importTypeScript } from './helpers/typescript.mjs';
 
-function token(ownerId, expiresAt = 4_000_000_000) {
-    return `test.${Buffer.from(JSON.stringify({ sub: ownerId, exp: expiresAt })).toString('base64url')}.test`;
+function token(ownerId, expiresAt = 4_000_000_000, profileClaims = {}) {
+    const claims = { sub: ownerId, exp: expiresAt, ...profileClaims };
+    return `test.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.test`;
 }
 
 async function setup(t, initialToken = token('owner')) {
@@ -172,4 +174,55 @@ test('disposing one consumer removes its listeners without stopping another cons
     assert.equal(first.auth.ownerId.value, 'owner');
     assert.equal(second.auth.ownerId.value, null);
     assert.deepEqual(changes, []);
+});
+
+test('the account profile follows the active token and stops updating when disposed', async (t) => {
+    const { session, storageEvent, storage, focus } = await setup(t, 'malformed');
+    const { useAccountStore } = await importTypeScript(t, 'src/stores/account.ts', {
+        pinia: import.meta.resolve('pinia'),
+        vue: import.meta.resolve('vue'),
+        'src/lib/auth': session,
+    });
+    const pinia = createPinia();
+    t.after(() => disposePinia(pinia));
+    const account = useAccountStore(pinia);
+    assert.equal(account.profile, null);
+
+    session.setAccessToken(
+        token('owner', 4_000_000_000, {
+            name: '  Inès Chen  ',
+            preferred_username: 'ines',
+            email: '  ines@example.test ',
+        }),
+    );
+    assert.deepEqual(account.profile, {
+        name: 'Inès Chen',
+        username: 'ines',
+        email: 'ines@example.test',
+    });
+
+    storage.setItem(
+        'access_token',
+        token('owner', 4_000_000_000, {
+            name: 'Updated name',
+            preferred_username: ' ',
+            email: 123,
+        }),
+    );
+    storageEvent();
+    assert.deepEqual(account.profile, { name: 'Updated name', username: null, email: null });
+
+    t.mock.method(Date, 'now', () => 4_000_000_000_000);
+    focus();
+    assert.equal(account.profile, null);
+    session.setAccessToken(token('owner', 4_100_000_000));
+    assert.deepEqual(account.profile, { name: null, username: null, email: null });
+    session.logout();
+    assert.equal(account.profile, null);
+
+    account.$dispose();
+    session.setAccessToken(token('another-owner', 4_100_000_000));
+    storageEvent();
+    focus();
+    assert.equal(account.profile, null);
 });

@@ -132,18 +132,20 @@ const tabs = [
 ] as const;
 const drawerBackground = ref<'app-home' | 'app-library' | 'app-library-map'>('app-library');
 const fullscreen = computed(() => route.meta.fullscreen === true);
+const isLibraryDrawer = computed(
+    () => route.meta.drawer === true && route.meta.appTab === 'app-library',
+);
 const showHomeBehindDrawer = computed(
-    () => route.meta.drawer === true && drawerBackground.value === 'app-home',
+    () => isLibraryDrawer.value && drawerBackground.value === 'app-home',
 );
 const showMapBehindDrawer = computed(
-    () => route.meta.drawer === true && drawerBackground.value === 'app-library-map',
+    () => isLibraryDrawer.value && drawerBackground.value === 'app-library-map',
 );
-const activeTab = computed(() => {
-    if (route.meta.drawer === true) {
-        return showHomeBehindDrawer.value ? 'app-home' : 'app-library';
-    }
-    return tabs.find((tab) => tab.name === route.meta.appTab)?.name;
-});
+const activeTab = computed(() =>
+    showHomeBehindDrawer.value
+        ? 'app-home'
+        : tabs.find((tab) => tab.name === route.meta.appTab)?.name,
+);
 const detailOpen = ref(false);
 let lastNavigationAt = 0;
 
@@ -172,7 +174,8 @@ function onDetailChanged(opened: boolean) {
     if (Date.now() - lastNavigationAt < 300) return;
 
     if (route.meta.drawer === true) {
-        void router.replace({ name: drawerBackground.value });
+        const name = route.meta.appTab === 'app-more' ? 'app-more' : drawerBackground.value;
+        void router.replace({ name });
     }
 }
 </script>

@@ -2,26 +2,90 @@
     <q-page class="bg-white text-dark q-pa-md q-pb-xl" style="padding-top: 64px">
         <page-header :back="false" :title="t('navigation.more')" />
 
-        <q-list>
-            <q-card flat bordered class="link-card">
-                <q-item clickable v-ripple :to="{ name: 'app-uploads' }">
-                    <q-item-section>
-                        <q-item-label class="text-subtitle1 text-weight-medium">
-                            {{ t('uploads.title') }}
-                        </q-item-label>
-                    </q-item-section>
-                    <q-item-section side>
-                        <q-icon name="chevron_right" size="20px" color="dark" aria-hidden="true" />
-                    </q-item-section>
-                </q-item>
-            </q-card>
+        <section v-if="account.profile" class="account" aria-labelledby="account-heading">
+            <h2 id="account-heading" class="account-heading">{{ t('more.account') }}</h2>
+
+            <div class="account-identity">
+                <q-icon name="person" size="64px" aria-hidden="true" />
+                <div class="account-content">
+                    <p class="account-name">{{ account.profile.name ?? t('more.notProvided') }}</p>
+                    <div class="account-details">
+                        <span>{{ account.profile.username ?? t('more.notProvided') }}</span>
+                        <span class="account-divider" aria-hidden="true">|</span>
+                        <span>{{ account.profile.email ?? t('more.notProvided') }}</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <q-list class="more-links">
+            <more-link :label="t('uploads.title')" :to="{ name: 'app-uploads' }" />
+            <more-link :label="t('more.settings')" :to="{ name: 'app-settings' }" />
+            <more-link :label="t('more.help')" :to="{ name: 'app-help' }" />
+            <more-link :label="t('terms.title')" :to="{ name: 'app-terms' }" />
         </q-list>
     </q-page>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
+import MoreLink from 'src/components/MoreLink.vue';
 import PageHeader from 'src/components/PageHeader.vue';
+import { useAccountStore } from 'src/stores/account';
 
 const { t } = useI18n();
+const account = useAccountStore();
 </script>
+
+<style scoped>
+.more-links {
+    display: grid;
+    gap: 1rem;
+}
+
+.account {
+    display: grid;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    padding: 1rem;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 4px;
+}
+
+.account-heading,
+.account-name {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.5;
+}
+
+.account-identity {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.75rem;
+    user-select: text;
+    overflow-wrap: anywhere;
+}
+
+.account-content {
+    display: grid;
+    min-width: 0;
+}
+
+.account-details {
+    display: flex;
+    gap: 0.5rem;
+    color: #616161;
+}
+
+@media (max-width: 599px) {
+    .account-details {
+        flex-direction: column;
+    }
+
+    .account-divider {
+        display: none;
+    }
+}
+</style>

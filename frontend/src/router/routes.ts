@@ -1,6 +1,7 @@
 import type { RouteRecordRaw } from 'vue-router';
 
 const powerSyncLibrary = () => import('pages/PowerSyncLibraryPage.vue');
+const powerSyncMore = () => import('pages/PowerSyncMorePage.vue');
 
 const routes: RouteRecordRaw[] = [
     {
@@ -293,8 +294,38 @@ const routes: RouteRecordRaw[] = [
             {
                 path: 'more',
                 name: 'app-more',
-                component: () => import('pages/PowerSyncMorePage.vue'),
+                component: powerSyncMore,
                 meta: { appTab: 'app-more' },
+            },
+            {
+                path: 'more/settings',
+                name: 'app-settings',
+                components: {
+                    default: powerSyncMore,
+                    detail: () => import('pages/SettingsPage.vue'),
+                },
+                props: { detail: { backFallback: { name: 'app-more' } } },
+                meta: { appTab: 'app-more', drawer: true },
+            },
+            {
+                path: 'more/help',
+                name: 'app-help',
+                components: {
+                    default: powerSyncMore,
+                    detail: () => import('pages/HelpPage.vue'),
+                },
+                props: { detail: { backFallback: { name: 'app-more' } } },
+                meta: { appTab: 'app-more', drawer: true },
+            },
+            {
+                path: 'more/terms',
+                name: 'app-terms',
+                components: {
+                    default: powerSyncMore,
+                    detail: () => import('pages/TermsDetailPage.vue'),
+                },
+                props: { detail: { backFallback: { name: 'app-more' } } },
+                meta: { appTab: 'app-more', drawer: true },
             },
             {
                 path: 'uploads',
